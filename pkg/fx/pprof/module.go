@@ -1,7 +1,7 @@
 // Package pprof serves Go's runtime profiles on a listener of their own, apart
 // from the node's public HTTP server. Profiles expose stack traces and the
 // contents of memory, so the listener is off unless server.pprof_address is
-// set, and an address other than a loopback one is logged as a warning.
+// set, and config parsing refuses an address other than a loopback one.
 package pprof
 
 import (
@@ -45,10 +45,6 @@ func registerListener(cfg app.ServerConfig, lc fx.Lifecycle) {
 			if err != nil {
 				return fmt.Errorf("starting pprof listener on %s: %w", cfg.PprofAddress, err)
 			}
-			if !isLoopback(listener.Addr()) {
-				log.Warnw("pprof listener is reachable from other hosts; profiles expose memory contents",
-					"address", listener.Addr().String())
-			}
 			log.Infow("serving pprof", "address", listener.Addr().String())
 
 			go func() {
@@ -75,9 +71,4 @@ func NewHandler() http.Handler {
 	mux.HandleFunc("/debug/pprof/symbol", httppprof.Symbol)
 	mux.HandleFunc("/debug/pprof/trace", httppprof.Trace)
 	return mux
-}
-
-func isLoopback(addr net.Addr) bool {
-	tcpAddr, ok := addr.(*net.TCPAddr)
-	return ok && tcpAddr.IP.IsLoopback()
 }

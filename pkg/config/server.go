@@ -47,14 +47,18 @@ func (s ServerConfig) ToAppConfig() (app.ServerConfig, error) {
 	}, nil
 }
 
-// validatePprofAddress refuses an address the pprof listener would not serve
-// on as configured. An empty or zero port makes the listener pick a random one,
+// validatePprofAddress refuses an address the pprof listener should not serve
+// on. Profiles expose stack traces and memory contents, so the host must be a
+// loopback one. An empty or zero port makes the listener pick a random one,
 // and the public server's port would leave one of the two listeners failing,
 // depending on which binds first.
 func validatePprofAddress(address string, publicPort uint) error {
-	_, portString, err := net.SplitHostPort(address)
+	host, portString, err := net.SplitHostPort(address)
 	if err != nil {
 		return fmt.Errorf("parsing pprof address %q: %w", address, err)
+	}
+	if !isLoopbackHost(host) {
+		return fmt.Errorf("pprof address %q: host must be localhost or a loopback IP address", address)
 	}
 	port, err := strconv.ParseUint(portString, 10, 16)
 	if err != nil || port == 0 {
@@ -64,4 +68,12 @@ func validatePprofAddress(address string, publicPort uint) error {
 		return fmt.Errorf("pprof address %q: port %d is the public server's port", address, port)
 	}
 	return nil
+}
+
+func isLoopbackHost(host string) bool {
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }

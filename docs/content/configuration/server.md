@@ -40,11 +40,11 @@ Address of a separate listener serving Go's runtime profiles under
 [High Memory Usage](../operator-guide/monitoring.md#high-memory-usage) shows how
 to capture a heap profile.
 
-Profiles contain stack traces and fragments of the node's memory, so bind the
-listener to a loopback address. Piri logs a warning when it listens on any
-other address. The node does not start when the address is malformed or
-already in use, or when its port is missing, zero or the same as
-`server.port`.
+Profiles contain stack traces and fragments of the node's memory, so the host
+must be `localhost` or a loopback IP address. The node does not start when the
+address has any other host, is malformed or already in use, or when its port is
+missing, zero or the same as `server.port`. In a container, fetch profiles from
+inside it, for example with `docker exec`.
 
 `piri init` does not copy this key from a base config into the config it
 generates. Set it through the environment variable, or add it to the
