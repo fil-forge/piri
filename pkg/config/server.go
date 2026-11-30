@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"net"
 	"net/url"
 
 	"github.com/fil-forge/piri/pkg/config/app"
@@ -13,6 +14,9 @@ type ServerConfig struct {
 	// PublicURL is where the node is reached from outside. It is required: the
 	// node's DID is derived from it.
 	PublicURL string `mapstructure:"public_url" validate:"required,url" flag:"public-url" toml:"public_url"`
+	// PprofAddress is the host:port of a separate listener serving Go's
+	// net/http/pprof handlers. Empty disables it.
+	PprofAddress string `mapstructure:"pprof_address" toml:"pprof_address,omitempty"`
 }
 
 func (s ServerConfig) Validate() error {
@@ -28,9 +32,16 @@ func (s ServerConfig) ToAppConfig() (app.ServerConfig, error) {
 		return app.ServerConfig{}, fmt.Errorf("parsing public URL: %w", err)
 	}
 
+	if s.PprofAddress != "" {
+		if _, _, err := net.SplitHostPort(s.PprofAddress); err != nil {
+			return app.ServerConfig{}, fmt.Errorf("parsing pprof address %q: %w", s.PprofAddress, err)
+		}
+	}
+
 	return app.ServerConfig{
-		Host:      s.Host,
-		Port:      s.Port,
-		PublicURL: *publicURL,
+		Host:         s.Host,
+		Port:         s.Port,
+		PublicURL:    *publicURL,
+		PprofAddress: s.PprofAddress,
 	}, nil
 }

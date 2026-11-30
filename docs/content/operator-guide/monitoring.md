@@ -513,4 +513,31 @@ Recommended alerts:
 3. Verify external dependencies (Lotus, network, disk)
 4. Check if issues are transient or persistent
 
+### High Memory Usage
+
+First check whether the memory belongs to Piri or to the page cache:
+
+```bash
+grep -E 'VmRSS|RssAnon|RssFile' /proc/$(pgrep -f 'piri serve')/status
+```
+
+`RssAnon` is memory Piri allocated. When it makes up most of `VmRSS`, a heap
+profile shows which code holds it. Start Piri with
+[`server.pprof_address`](../configuration/server.md#pprof_address) set, for
+example `PIRI_SERVER_PPROF_ADDRESS=127.0.0.1:6060`, then capture the profile
+on the same host while memory is high:
+
+```bash
+curl -s http://127.0.0.1:6060/debug/pprof/heap > heap.pb.gz
+```
+
+```bash
+go tool pprof -top -sample_index=inuse_space heap.pb.gz
+```
+
+A second capture a few minutes later, compared with
+`go tool pprof -diff_base heap-1.pb.gz heap-2.pb.gz`, shows what keeps
+growing. Profiles contain stack traces and fragments of memory, so share them
+only with people you would give access to the node.
+
 For detailed troubleshooting, see the specific subsystem's documentation and logs.

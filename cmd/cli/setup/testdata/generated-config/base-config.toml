@@ -18,6 +18,7 @@ key_file = "/base/identity.pem"
 port = 4100
 host = "base.example.com"
 public_url = "https://base-public.example.com"
+pprof_address = "127.0.0.1:6061"
 
 [repo]
 data_dir = "/base/data"

@@ -4,6 +4,7 @@ import (
 	"go.uber.org/fx"
 
 	"github.com/fil-forge/piri/pkg/config/app"
+	"github.com/fil-forge/piri/pkg/fx/pprof"
 	"github.com/fil-forge/piri/pkg/health"
 	"github.com/fil-forge/piri/pkg/service/publisher"
 )
@@ -43,5 +44,9 @@ func FullServerModule(cfg app.AppConfig) fx.Option {
 		// PDP module's harmonydb, so it belongs to neither half and only to
 		// their composition. `piri register` runs the PDP half alone.
 		publisher.QueueModule,
+
+		// Go runtime profiles on a separate listener, when
+		// server.pprof_address is set.
+		pprof.Module,
 	)
 }

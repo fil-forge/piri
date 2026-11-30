@@ -70,6 +70,7 @@ func init() {
 	// environment would be silently dropped. Bind it explicitly, as the keys
 	// above are.
 	cobra.CheckErr(viper.BindEnv("telemetry.environment", "PIRI_TELEMETRY_ENVIRONMENT"))
+	cobra.CheckErr(viper.BindEnv("server.pprof_address", "PIRI_SERVER_PPROF_ADDRESS"))
 
 	FullCmd.Flags().String(
 		"network",
