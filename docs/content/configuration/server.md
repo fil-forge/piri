@@ -43,7 +43,8 @@ to capture a heap profile.
 Profiles contain stack traces and fragments of the node's memory, so bind the
 listener to a loopback address. Piri logs a warning when it listens on any
 other address. The node does not start when the address is malformed or
-already in use.
+already in use, or when its port is missing, zero or the same as
+`server.port`.
 
 `piri init` does not copy this key from a base config into the config it
 generates. Set it through the environment variable, or add it to the

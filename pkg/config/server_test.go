@@ -18,6 +18,12 @@ func TestServerConfigToAppConfigPprofAddress(t *testing.T) {
 		{address: ":6060"},
 		{address: "127.0.0.1", wantErr: "parsing pprof address"},
 		{address: "::1:6060", wantErr: "parsing pprof address"},
+		{address: "127.0.0.1:", wantErr: "port must be a number"},
+		{address: ":", wantErr: "port must be a number"},
+		{address: "127.0.0.1:0", wantErr: "port must be a number"},
+		{address: "127.0.0.1:pprof", wantErr: "port must be a number"},
+		{address: "127.0.0.1:65536", wantErr: "port must be a number"},
+		{address: "127.0.0.1:3000", wantErr: "public server's port"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.address, func(t *testing.T) {

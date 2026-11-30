@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net"
 	"net/url"
+	"strconv"
 
 	"github.com/fil-forge/piri/pkg/config/app"
 )
@@ -33,8 +34,8 @@ func (s ServerConfig) ToAppConfig() (app.ServerConfig, error) {
 	}
 
 	if s.PprofAddress != "" {
-		if _, _, err := net.SplitHostPort(s.PprofAddress); err != nil {
-			return app.ServerConfig{}, fmt.Errorf("parsing pprof address %q: %w", s.PprofAddress, err)
+		if err := validatePprofAddress(s.PprofAddress, s.Port); err != nil {
+			return app.ServerConfig{}, err
 		}
 	}
 
@@ -44,4 +45,23 @@ func (s ServerConfig) ToAppConfig() (app.ServerConfig, error) {
 		PublicURL:    *publicURL,
 		PprofAddress: s.PprofAddress,
 	}, nil
+}
+
+// validatePprofAddress refuses an address the pprof listener would not serve
+// on as configured. An empty or zero port makes the listener pick a random one,
+// and the public server's port would leave one of the two listeners failing,
+// depending on which binds first.
+func validatePprofAddress(address string, publicPort uint) error {
+	_, portString, err := net.SplitHostPort(address)
+	if err != nil {
+		return fmt.Errorf("parsing pprof address %q: %w", address, err)
+	}
+	port, err := strconv.ParseUint(portString, 10, 16)
+	if err != nil || port == 0 {
+		return fmt.Errorf("pprof address %q: port must be a number between 1 and 65535", address)
+	}
+	if uint(port) == publicPort {
+		return fmt.Errorf("pprof address %q: port %d is the public server's port", address, port)
+	}
+	return nil
 }
