@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/filecoin-project/curio/harmony/harmonydb"
+	"github.com/ipfs/go-cid"
 	"github.com/stretchr/testify/require"
 
 	"github.com/fil-forge/piri/pkg/curiopdp/schema"
@@ -24,15 +25,20 @@ func (fixedConfig) BatchSize() uint             { return 10 }
 // retire's transaction is open, between its deletes and its commit, must not
 // put back the submission row retire deleted. That row would name a root with
 // no pieces and fail every batch it is claimed into ("aggregate ... has no
-// pieces"). Both heal callers are covered.
+// pieces"). Both heal callers are covered, and so is a Submit that names the
+// root being retired.
 func TestAddRoots_HealDuringRetireLeavesNoSubmission(t *testing.T) {
-	heals := map[string]func(t *testing.T, db *harmonydb.DB, task *AddRootsTask) error{
-		"IAmBored flush": func(t *testing.T, db *harmonydb.DB, task *AddRootsTask) error {
+	heals := map[string]func(t *testing.T, db *harmonydb.DB, task *AddRootsTask, root cid.Cid) error{
+		"IAmBored flush": func(t *testing.T, db *harmonydb.DB, task *AddRootsTask, _ cid.Cid) error {
 			return task.TypeDetails().IAmBored(fakeAdder(t, db))
 		},
-		"Submit flush": func(t *testing.T, db *harmonydb.DB, task *AddRootsTask) error {
+		"Submit flush": func(t *testing.T, db *harmonydb.DB, task *AddRootsTask, _ cid.Cid) error {
 			task.Adder(fakeAdder(t, db))
 			return NewSubmissionManager(db, fixedConfig{}, task).Submit(context.Background())
+		},
+		"Submit of the retiring root": func(t *testing.T, db *harmonydb.DB, task *AddRootsTask, root cid.Cid) error {
+			task.Adder(fakeAdder(t, db))
+			return NewSubmissionManager(db, fixedConfig{}, task).Submit(context.Background(), root)
 		},
 	}
 	for name, heal := range heals {
@@ -73,7 +79,7 @@ func TestAddRoots_HealDuringRetireLeavesNoSubmission(t *testing.T) {
 			waitForBlocked(t, db, 1, nil)
 
 			healDone := make(chan error, 1)
-			go func() { healDone <- heal(t, db, task) }()
+			go func() { healDone <- heal(t, db, task, a.Root) }()
 			waitForBlocked(t, db, 2, healDone)
 
 			close(release)
@@ -86,6 +92,26 @@ func TestAddRoots_HealDuringRetireLeavesNoSubmission(t *testing.T) {
 			require.Empty(t, roots)
 		})
 	}
+}
+
+// TestSubmit_AfterRetireLeavesNoSubmission: a fold task that stalls between
+// committing its fold and calling Submit can find its root already staged by
+// a heal, submitted and retired. Its late Submit must not put the root back.
+func TestSubmit_AfterRetireLeavesNoSubmission(t *testing.T) {
+	ctx := t.Context()
+	db := testutil.NewHarmonyDB(t)
+	a := foldAll(t, db, insertPieceRows(t, db, []pieceRow{{seed: "any-blob", pieceSeed: "any-piece"}}))
+	// A heal staged the root and an AddRoots task claimed and retired it.
+	_, err := db.Exec(ctx, `INSERT INTO pdp_root_submissions (root, add_task_id) VALUES ($1, 7)`, a.Root.String())
+	require.NoError(t, err)
+	task := &AddRootsTask{db: db, cfg: fixedConfig{}}
+	require.NoError(t, task.retire(ctx, 7, []string{a.Root.String()}))
+
+	require.NoError(t, NewSubmissionManager(db, fixedConfig{}, task).Submit(ctx, a.Root))
+
+	var roots []string
+	require.NoError(t, db.Select(ctx, &roots, `SELECT root FROM pdp_root_submissions`))
+	require.Empty(t, roots)
 }
 
 // waitForBlocked waits until n statements in the test database are blocked
