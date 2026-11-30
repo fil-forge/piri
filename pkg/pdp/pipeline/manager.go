@@ -58,13 +58,8 @@ func (m *SubmissionManager) Submit(ctx context.Context, roots ...cid.Cid) error 
 // Submit call, deriving them from pipeline rows marked with an
 // aggregate_root that was never staged.
 func (m *SubmissionManager) flush(ctx context.Context, force bool) error {
-	if _, err := m.db.Exec(ctx, `
-		INSERT INTO pdp_root_submissions (root)
-		SELECT DISTINCT aggregate_root FROM pdp_blob_pipeline
-		WHERE aggregate_root IS NOT NULL
-		ON CONFLICT (root) DO NOTHING
-	`); err != nil {
-		return fmt.Errorf("healing submission rows: %w", err)
+	if err := healSubmissions(ctx, m.db); err != nil {
+		return err
 	}
 
 	batchSize := int(m.cfg.BatchSize())
