@@ -168,12 +168,22 @@ for an example alert.
 
 Piece uploads the node is receiving, against
 [`pdp.piece.max_concurrent_uploads`](../configuration/pdp/piece.md#concurrent-uploads).
+The counters are cumulative, so Prometheus sees them with a `_total` suffix
+(`piri_pdp_piece_uploads_total`, `piri_pdp_piece_upload_slot_seconds_total`).
 See [Monitoring > Piece Uploads](../operator-guide/monitoring.md#piece-uploads).
 
-| Metric                                             | Type    | Unit  | Description                                  |
-|----------------------------------------------------|---------|-------|----------------------------------------------|
-| <nobr>`piri_pdp_piece_uploads_in_flight`</nobr>    | Gauge   | count | Piece uploads being received                 |
-| <nobr>`piri_pdp_piece_uploads_rejected`</nobr>     | Counter | count | Piece uploads refused with 503 because as many as `max_concurrent_uploads` were in flight |
+| Metric                                                | Type    | Unit  | Description                                  |
+|-------------------------------------------------------|---------|-------|----------------------------------------------|
+| <nobr>`piri_pdp_piece_uploads_limit`</nobr>           | Gauge   | count | The configured `max_concurrent_uploads`      |
+| <nobr>`piri_pdp_piece_uploads_in_flight`</nobr>       | Gauge   | count | Piece uploads being received at the moment of the scrape |
+| <nobr>`piri_pdp_piece_uploads`</nobr>                 | Counter | count | Piece upload requests, by `outcome`          |
+| <nobr>`piri_pdp_piece_upload_slot_seconds`</nobr>     | Counter | s     | Time admitted uploads held their slots, added when each upload ends. Its rate is the average number of uploads in flight, including the bursts between scrapes that the gauge misses |
+
+**Labels:**
+
+| Label | Description |
+|-------|-------------|
+| `outcome` | `admitted` when a slot was free, `rejected` when all were taken and the request got 503 (`piri_pdp_piece_uploads`). A client that retries a refused upload counts once per attempt |
 
 ### IPNI Publishing Metrics
 

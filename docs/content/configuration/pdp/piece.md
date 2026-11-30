@@ -86,8 +86,12 @@ With an S3 store, an upload of up to 16 MiB streams to the store and holds almos
 The Go heap grows up to about twice its live size between collections, so the default of 64 keeps uploads within about 2 GiB.
 Size the node's memory limit with that in mind before raising the value, and lower it on a node with less memory.
 
-`piri_pdp_piece_uploads_in_flight` and `piri_pdp_piece_uploads_rejected` ([telemetry](../../concepts/telemetry.md)) show how close the node runs to the limit.
-A steady rate of rejections means clients send more uploads than the node accepts at once: their uploads take longer, but none is lost to the node running out of memory.
+The number of uploads in flight is the upload rate times how long one upload takes, and a slow client holds its slot as long as a fast one.
+A node receiving 0.66 uploads per second that each take 76 seconds, as prod-us-east-2 did on 2026-11-29, has 50 in flight on average and more at peaks, so the default would refuse some of them.
+Set the limit from the node's own peak, which `piri_pdp_piece_upload_slot_seconds` gives, and its memory: at about 32 MiB per upload, 256 uploads take about 8 GiB.
+
+[Monitoring > Piece Uploads](../../operator-guide/monitoring.md#piece-uploads) has the alerts that tell when the limit is too low for the load.
+A refused upload is only delayed: its client keeps the data and sends it again after `Retry-After`.
 
 The value must be zero (the default) or positive. A change takes effect on restart.
 

@@ -7,10 +7,12 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/labstack/echo/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.opentelemetry.io/otel/attribute"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 
@@ -126,9 +128,27 @@ func TestUploadLimiterMetrics(t *testing.T) {
 	require.NoError(t, err)
 
 	assert.Equal(t,
-		map[string]int64{"piri_pdp_piece_uploads_in_flight": 1, "piri_pdp_piece_uploads_rejected": 1},
-		collectSums(t, s.reader),
+		map[string]float64{
+			"piri_pdp_piece_uploads_limit":             1,
+			"piri_pdp_piece_uploads_in_flight":         1,
+			"piri_pdp_piece_uploads{outcome=admitted}": 1,
+			"piri_pdp_piece_uploads{outcome=rejected}": 1,
+			"piri_pdp_piece_upload_slot_seconds":       0,
+		},
+		collectMetrics(t, s.reader),
 	)
+}
+
+// The slot seconds of an upload are added when it ends, so their rate over
+// a window is the average number of uploads in flight in it.
+func TestUploadLimiterCountsSlotSeconds(t *testing.T) {
+	s := newUploadServer(t)
+	held := s.holdSlot(t)
+	time.Sleep(100 * time.Millisecond)
+	s.release <- struct{}{}
+	<-held
+
+	assert.GreaterOrEqual(t, collectMetrics(t, s.reader)["piri_pdp_piece_upload_slot_seconds"], 0.1)
 }
 
 // The limiter guards the upload route that RegisterRoutes serves.
@@ -159,19 +179,36 @@ func TestNewUploadLimiterRejectsNonPositiveLimit(t *testing.T) {
 	}
 }
 
-func collectSums(t *testing.T, reader *sdkmetric.ManualReader) map[string]int64 {
+// collectMetrics reads every metric the reader holds, keyed by name and, for
+// a data point with an outcome, the outcome.
+func collectMetrics(t *testing.T, reader *sdkmetric.ManualReader) map[string]float64 {
 	t.Helper()
 	var rm metricdata.ResourceMetrics
 	require.NoError(t, reader.Collect(context.Background(), &rm))
-	sums := map[string]int64{}
+	values := map[string]float64{}
+	key := func(name string, attrs attribute.Set) string {
+		if outcome, ok := attrs.Value("outcome"); ok {
+			return fmt.Sprintf("%s{outcome=%s}", name, outcome.AsString())
+		}
+		return name
+	}
 	for _, sm := range rm.ScopeMetrics {
 		for _, m := range sm.Metrics {
-			if sum, ok := m.Data.(metricdata.Sum[int64]); ok {
-				for _, dp := range sum.DataPoints {
-					sums[m.Name] += dp.Value
+			switch data := m.Data.(type) {
+			case metricdata.Sum[int64]:
+				for _, dp := range data.DataPoints {
+					values[key(m.Name, dp.Attributes)] += float64(dp.Value)
+				}
+			case metricdata.Sum[float64]:
+				for _, dp := range data.DataPoints {
+					values[key(m.Name, dp.Attributes)] += dp.Value
+				}
+			case metricdata.Gauge[int64]:
+				for _, dp := range data.DataPoints {
+					values[key(m.Name, dp.Attributes)] = float64(dp.Value)
 				}
 			}
 		}
 	}
-	return sums
+	return values
 }

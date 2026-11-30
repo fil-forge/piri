@@ -98,8 +98,8 @@ Piri emits OpenTelemetry metrics and traces for detailed observability.
 | `piri_pdp_task_last_success_timestamp_seconds` | When each PDP task last finished a run without a retryable error |
 | `piri_pdp_db_pool_acquires_waited` | PDP database acquires that waited for a free connection (rising share means the pool is too small) |
 | `piri_pdp_db_pool_acquire_wait_seconds` | Time those acquires spent waiting |
-| `piri_pdp_piece_uploads_in_flight` | Piece uploads being received, against `pdp.piece.max_concurrent_uploads` |
-| `piri_pdp_piece_uploads_rejected` | Piece uploads refused with 503 at that cap |
+| `piri_pdp_piece_uploads_total` | Piece upload requests by `outcome`: `rejected` ones were refused with 503 at `pdp.piece.max_concurrent_uploads` |
+| `piri_pdp_piece_upload_slot_seconds_total` | Its rate is the average number of uploads in flight; divided by `piri_pdp_piece_uploads_limit`, how much of the cap the load uses |
 
 ### Setting Up Metrics Collection
 
@@ -377,20 +377,47 @@ Each piece upload holds memory until it ends, and
 [`pdp.piece.max_concurrent_uploads`](../configuration/pdp/piece.md#concurrent-uploads)
 caps how many the node receives at once. An upload past the cap is refused
 with `503 Service Unavailable` and `Retry-After: 10`, and its client sends it
-again later.
+again later. The cap is too low for the load when the node refuses a share of
+uploads that keeps up for minutes, or when uploads use most of it for hours.
 
 | Metric | Unit | Labels | What It Tells You |
 |--------|------|--------|-------------------|
-| `piri_pdp_piece_uploads_in_flight` | count | | Uploads being received. Its peak against the cap is how much headroom the node has |
-| `piri_pdp_piece_uploads_rejected` | count | | Uploads refused at the cap. Each costs its client a retry; the client keeps its data and sends it again |
+| `piri_pdp_piece_uploads_limit` | count | | The cap the node runs with |
+| `piri_pdp_piece_uploads_in_flight` | count | | Uploads being received when scraped; for dashboards, since it misses bursts between scrapes |
+| `piri_pdp_piece_uploads_total` | count | `outcome` | Upload requests, `admitted` or `rejected`. A rejected upload costs its client a retry; the client keeps its data and sends it again |
+| `piri_pdp_piece_upload_slot_seconds_total` | seconds | | Time uploads held their slots. Its rate over a window is the average number of uploads in flight in it |
+
+Three alerts cover a cap that is too low. The first two measure the share of
+upload requests refused, which does not depend on how busy the node is. A
+client that retries counts once per attempt, so during a long overload the
+share overstates the uploads affected. The third warns before uploads are
+refused: the slot-seconds rate is the average number of uploads in flight,
+and it counts uploads that start and end between two scrapes.
 
 ```promql
-# More than 100 uploads refused in 15 minutes: clients send more uploads at
-# once than the node takes. A few refusals in a burst are the cap working.
-# Raise max_concurrent_uploads if the node has the memory for it (about 32 MiB
-# per upload), or add nodes.
-sum by (node) (increase(piri_pdp_piece_uploads_rejected{job="forge/piri"}[15m])) > 100
+# Uploads refused (warning): over 5% of upload requests refused for 15
+# minutes. Short bursts at the cap are the cap working; this is load the node
+# keeps refusing.
+sum by (node) (rate(piri_pdp_piece_uploads_total{job="forge/piri", outcome="rejected"}[15m]))
+/ sum by (node) (rate(piri_pdp_piece_uploads_total{job="forge/piri"}[15m])) > 0.05
+
+# Uploads mostly refused (critical): over half of upload requests refused for
+# 10 minutes. Clients run out of retries and their uploads fail.
+sum by (node) (rate(piri_pdp_piece_uploads_total{job="forge/piri", outcome="rejected"}[10m]))
+/ sum by (node) (rate(piri_pdp_piece_uploads_total{job="forge/piri"}[10m])) > 0.5
+
+# Upload slots nearly full (warning): uploads used over 80% of the cap on
+# average for an hour. Peaks above the average already reach the cap.
+sum by (node) (rate(piri_pdp_piece_upload_slot_seconds_total{job="forge/piri"}[30m]))
+/ max by (node) (piri_pdp_piece_uploads_limit{job="forge/piri"}) > 0.8
 ```
+
+When one fires, check how long uploads take
+(`http_server_request_duration_seconds` with
+`http_route="/pdp/piece/upload/:uploadUUID"`). If uploads got slower, the S3
+store or the network is the bottleneck and a larger cap only holds more
+memory; fix that first. If the upload rate grew, raise the cap as far as the
+node's memory allows, at about 32 MiB per upload, or add nodes.
 
 ### PDP Database Pool
 
@@ -492,7 +519,9 @@ Recommended alerts:
 | No `PDPv0_Prove` run finished in 1.5 proving periods (`piri_pdp_task_last_success_timestamp_seconds`) | Critical | Verify node is running and healthy |
 | An aggregated blob has waited over 10 minutes to be added on chain (`piri_pdp_aggregated_blobs_oldest_seconds`) | Warning | Check logs for the `PDPAddRoots` task and the chain RPC; raise `batch_size` if roots are landing but too slowly |
 | A tenth of PDP database acquires waited for a connection over 15 minutes (`piri_pdp_db_pool_acquires_waited`) | Warning | Raise `pool_max_conns` on the Postgres URL |
-| Over 100 piece uploads refused at the concurrency cap in 15 minutes (`piri_pdp_piece_uploads_rejected`) | Warning | Check memory headroom, then raise `pdp.piece.max_concurrent_uploads` or add capacity |
+| Over 5% of piece upload requests refused at the concurrency cap for 15 minutes (`piri_pdp_piece_uploads_total{outcome="rejected"}`) | Warning | Check upload durations and memory headroom, then raise `pdp.piece.max_concurrent_uploads` or add capacity |
+| Over half of piece upload requests refused for 10 minutes | Critical | Clients' uploads are failing; raise `pdp.piece.max_concurrent_uploads` now if memory allows |
+| Uploads used over 80% of the concurrency cap on average for an hour (`piri_pdp_piece_upload_slot_seconds_total`) | Warning | Plan a higher `pdp.piece.max_concurrent_uploads` or more capacity before uploads are refused |
 
 ## Regular Checks
 
