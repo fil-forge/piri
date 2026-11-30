@@ -58,6 +58,21 @@ func TestFullServerModule_ValidateApp(t *testing.T) {
 	}
 }
 
+// TestFullServerModule_ValidateAppWithPprof covers the graph with the pprof
+// listener configured, which the storage variants above leave off.
+func TestFullServerModule_ValidateAppWithPprof(t *testing.T) {
+	cfg := testutil.NewTestConfig(t, func(_ *testing.T, cfg *app.AppConfig) {
+		cfg.Server.PprofAddress = "127.0.0.1:6060"
+	})
+
+	err := fx.ValidateApp(
+		fx.NopLogger,
+		fxapp.FullServerModule(cfg),
+	)
+
+	require.NoError(t, err)
+}
+
 // TestInitModule_ValidateApp ensures the graph `piri register` runs with,
 // the PDP half without the UCAN services, is complete on its own. A provider
 // placed in the PDP module that depends on a UCAN-side type passes the full
