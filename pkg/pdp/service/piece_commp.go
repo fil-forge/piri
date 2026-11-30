@@ -117,6 +117,9 @@ func doCommp(blob multihash.Multihash, data io.Reader, size uint64) (cid.Cid, ui
 	default:
 		// need to calculate commp
 		cp := &commp.Calc{}
+		// Write starts a goroutine per tree layer; only Reset or Digest
+		// stops them, so an early return without Reset would leak them.
+		defer cp.Reset()
 		written, err := io.Copy(cp, data)
 		if err != nil {
 			return cid.Undef, 0, err

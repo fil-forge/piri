@@ -5,14 +5,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/url"
-	"strings"
 	"sync"
 	"time"
 
 	"github.com/fil-forge/libforge/commands/access"
 	"github.com/fil-forge/ucantone/client"
 	"github.com/fil-forge/ucantone/did"
+	"github.com/fil-forge/ucantone/did/web"
+	errdm "github.com/fil-forge/ucantone/errors/datamodel"
 	"github.com/fil-forge/ucantone/execution"
 	"github.com/fil-forge/ucantone/ucan"
 	"github.com/fil-forge/ucantone/ucan/invocation"
@@ -59,15 +59,15 @@ func (ps *CachingProofService) RequestAccess(
 	if httpClient == nil {
 		serviceURL := cfg.url
 		if serviceURL == nil {
-			s := audience.String()
-			if !strings.HasPrefix(s, "did:web:") {
+			if audience.Method() != web.Method {
 				return nil, errors.New("non-did:web audience and no service URL provided")
 			}
-			u, err := url.Parse("https://" + strings.TrimPrefix(s, "did:web:"))
+			// A did:web names the service's host, port and path.
+			u, err := web.Location(audience)
 			if err != nil {
-				return nil, err
+				return nil, fmt.Errorf("finding the service URL of %s: %w", audience, err)
 			}
-			serviceURL = u
+			serviceURL = &u
 		}
 		var opts []client.HTTPOption
 		if cfg.httpClient != nil {
@@ -146,9 +146,9 @@ func requestDelegation(
 	}
 
 	out := resp.Receipt().Out()
-	okBytes, _ := out.Unpack()
+	okBytes, errBytes := out.Unpack()
 	if !out.IsOK() {
-		return nil, fmt.Errorf("%s receipt is a failure", access.GrantCommand)
+		return nil, fmt.Errorf("%s receipt is a failure: %w", access.GrantCommand, decodeFailure(errBytes))
 	}
 
 	var ok access.GrantOK
@@ -168,4 +168,21 @@ func requestDelegation(
 		}
 	}
 	return nil, fmt.Errorf("%s response container did not include delegation %s", access.GrantCommand, ok.Delegations[0])
+}
+
+// decodeFailure turns the failure payload of a receipt into an error that
+// carries the error name and message the service put in it. A payload that is
+// not a named error is reported with its raw bytes.
+func decodeFailure(errBytes []byte) error {
+	var rcptErr errdm.ErrorModel
+	if err := rcptErr.UnmarshalCBOR(bytes.NewReader(errBytes)); err != nil {
+		return fmt.Errorf("decoding the failure (%w), raw CBOR: %x", err, errBytes)
+	}
+	if rcptErr.Message == "" {
+		return fmt.Errorf("the failure has no message, raw CBOR: %x", errBytes)
+	}
+	if rcptErr.Name() == "" {
+		return rcptErr
+	}
+	return fmt.Errorf("%s: %w", rcptErr.Name(), rcptErr)
 }
