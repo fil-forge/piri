@@ -27,6 +27,7 @@ import (
 	logging "github.com/ipfs/go-log/v2"
 	"github.com/samber/lo"
 	"github.com/spf13/cobra"
+	"github.com/spf13/viper"
 	"go.uber.org/fx"
 	"go.uber.org/fx/fxevent"
 	"go.uber.org/zap/zapcore"
@@ -98,21 +99,24 @@ func addInitFlags(cmd *cobra.Command) {
 		"did:plc directory URL used to resolve did:plc identities (defaults to https://plc.directory)",
 	)
 
-	// Database configuration flags
-	cmd.Flags().String("db-type", "sqlite", "Database backend: 'sqlite' (default) or 'postgres'")
-	cmd.Flags().String("db-postgres-url", "", "PostgreSQL connection URL (required when db-type=postgres)")
+	// Database configuration flags (PostgreSQL is the only supported backend)
+	cmd.Flags().String("db-postgres-url", "", "PostgreSQL connection URL (required unless provided via --base-config)")
 	cmd.Flags().Int("db-postgres-max-open-conns", 5, "PostgreSQL max open connections (default: 5)")
 	cmd.Flags().Int("db-postgres-max-idle-conns", 5, "PostgreSQL max idle connections (default: 5)")
 	cmd.Flags().String("db-postgres-conn-max-lifetime", "30m", "PostgreSQL connection max lifetime (e.g. '30m')")
+	// Deployment scripts pass --db-type=postgres, so the flag stays accepted
+	// with that one value.
+	cmd.Flags().String("db-type", "postgres", "Database backend; 'postgres' is the only supported value")
+	_ = cmd.Flags().MarkDeprecated("db-type", "PostgreSQL is the only supported database; drop the flag")
 
 	// S3 storage configuration flags
 	cmd.Flags().String("s3-endpoint", "", "S3-compatible storage endpoint (e.g. minio.example.com:9000)")
-	cmd.Flags().String("s3-bucket-prefix", "", "Prefix for S3 bucket names (e.g. 'piri-' creates piri-blobs, piri-allocations)")
+	cmd.Flags().String("s3-bucket-prefix", "", "Prefix for the name of Piri's own S3 bucket ('piri-' creates the bucket piri-pdp)")
+	cmd.Flags().String("s3-path", "", "S3 bucket shared with other data, optionally followed by a folder ending with '/' ('fil-one/piri-0/' stores under piri-0/ in the bucket fil-one)")
 	cmd.Flags().String("s3-access-key-id", "", "S3 access key ID")
 	cmd.Flags().String("s3-secret-access-key", "", "S3 secret access key")
 	cmd.Flags().Bool("s3-insecure", false, "Disable SSL for S3 (development only)")
-	// these flags must be provided together
-	cmd.MarkFlagsRequiredTogether("s3-endpoint", "s3-bucket-prefix")
+	cmd.MarkFlagsMutuallyExclusive("s3-bucket-prefix", "s3-path")
 
 	cmd.Flags().String(
 		"registrar-url",
@@ -123,7 +127,7 @@ func addInitFlags(cmd *cobra.Command) {
 	// base-config provides an alternative to --network for custom or local development environments.
 	// It defines the network identity: which blockchain (chain ID), which smart contracts to interact
 	// with, and which Forge services (signing, upload, indexer, etc.) to connect to.
-	// It may also optionally include storage backend configuration (database type, S3 settings)
+	// It may also optionally include storage backend configuration (database, S3 settings)
 	// which will be used unless overridden by explicit flags.
 	cmd.Flags().String(
 		"base-config",
@@ -136,20 +140,22 @@ func addInitFlags(cmd *cobra.Command) {
 
 // initFlags holds all the parsed command flags
 type initFlags struct {
-	network        presets.Network
-	host           string
-	port           uint
-	dataDir        string
-	tempDir        string
-	blobDir        string
-	keyFile        string
-	publicURL      *url.URL
-	walletPath     string
-	lotusEndpoint  string
-	lotusAuthToken string
-	operatorEmail  string
-	delegatorURL   string
-	plcDirectory   string
+	network   presets.Network
+	host      string
+	port      uint
+	dataDir   string
+	tempDir   string
+	blobDir   string
+	keyFile   string
+	publicURL *url.URL
+	// insecureDIDResolution is whether did:web documents are fetched over HTTP.
+	insecureDIDResolution bool
+	walletPath            string
+	lotusEndpoint         string
+	lotusAuthToken        string
+	operatorEmail         string
+	delegatorURL          string
+	plcDirectory          string
 	// baseConfig holds values from --base-config or network presets
 	baseConfig *baseConfigValues
 	// storage holds storage backend configuration (S3/Postgres)
@@ -403,6 +409,56 @@ func loadPresets(cmd *cobra.Command) (presets.Network, *baseConfigValues, error)
 }
 
 // parseAndValidateFlags parses command flags and validates them
+// databaseFromFlags returns the database settings init writes. A base config
+// supplies every field the user did not set by flag; without one, unset flags
+// take their defaults. The result must name a PostgreSQL database, since the
+// PDP pipeline (Curio's harmonydb) supports no other backend.
+func databaseFromFlags(cmd *cobra.Command, baseValues *baseConfigValues) (config.DatabaseConfig, error) {
+	var database config.DatabaseConfig
+	if baseValues != nil {
+		database = baseValues.database
+	}
+	fromFlag := func(name string) bool {
+		return baseValues == nil || cmd.Flags().Changed(name)
+	}
+	pg := &database.Postgres
+
+	var err error
+	if fromFlag("db-postgres-url") {
+		if pg.URL, err = cmd.Flags().GetString("db-postgres-url"); err != nil {
+			return config.DatabaseConfig{}, fmt.Errorf("error reading --db-postgres-url: %w", err)
+		}
+	}
+	if fromFlag("db-postgres-max-open-conns") {
+		if pg.MaxOpenConns, err = cmd.Flags().GetInt("db-postgres-max-open-conns"); err != nil {
+			return config.DatabaseConfig{}, fmt.Errorf("error reading --db-postgres-max-open-conns: %w", err)
+		}
+	}
+	if fromFlag("db-postgres-max-idle-conns") {
+		if pg.MaxIdleConns, err = cmd.Flags().GetInt("db-postgres-max-idle-conns"); err != nil {
+			return config.DatabaseConfig{}, fmt.Errorf("error reading --db-postgres-max-idle-conns: %w", err)
+		}
+	}
+	if fromFlag("db-postgres-conn-max-lifetime") {
+		if pg.ConnMaxLifetime, err = cmd.Flags().GetString("db-postgres-conn-max-lifetime"); err != nil {
+			return config.DatabaseConfig{}, fmt.Errorf("error reading --db-postgres-conn-max-lifetime: %w", err)
+		}
+	}
+
+	if pg.URL == "" {
+		return config.DatabaseConfig{}, fmt.Errorf("a PostgreSQL database is required: provide --db-postgres-url or repo.database.postgres.url via --base-config (SQLite is no longer supported)")
+	}
+	if _, err := url.Parse(pg.URL); err != nil {
+		return config.DatabaseConfig{}, fmt.Errorf("invalid PostgreSQL URL: %w", err)
+	}
+	if pg.ConnMaxLifetime != "" {
+		if _, err := time.ParseDuration(pg.ConnMaxLifetime); err != nil {
+			return config.DatabaseConfig{}, fmt.Errorf("invalid PostgreSQL connection max lifetime: %w", err)
+		}
+	}
+	return database, nil
+}
+
 func parseAndValidateFlags(cmd *cobra.Command) (*initFlags, error) {
 	// Load network presets or base config first
 	network, baseValues, err := loadPresets(cmd)
@@ -436,6 +492,14 @@ func parseAndValidateFlags(cmd *cobra.Command) (*initFlags, error) {
 	}
 	if parsedURL.Scheme == "" {
 		return nil, fmt.Errorf("--public-url must include a scheme (http:// or https://)")
+	}
+	// Developer only, and set the way `serve full` reads it: did:web documents
+	// are fetched over HTTP, so an http public URL can identify the node.
+	insecureDIDResolution := viper.GetBool("ucan.insecure_did_resolution")
+	// The node's DID is derived from the public URL; fail here, before
+	// anything is registered, if it cannot be.
+	if _, err := config.DIDFromPublicURL(*parsedURL, insecureDIDResolution); err != nil {
+		return nil, fmt.Errorf("--public-url: %w", err)
 	}
 
 	walletPath, err := cmd.Flags().GetString("wallet-file")
@@ -490,7 +554,7 @@ func parseAndValidateFlags(cmd *cobra.Command) (*initFlags, error) {
 	// Parse storage configuration from flags
 	var storage *storageConfig
 
-	// S3 configuration - endpoint and bucket-prefix are required together
+	// S3 configuration - endpoint and one of bucket-prefix and path are required
 	s3Endpoint, err := cmd.Flags().GetString("s3-endpoint")
 	if err != nil {
 		return nil, fmt.Errorf("error reading --s3-endpoint: %w", err)
@@ -498,6 +562,10 @@ func parseAndValidateFlags(cmd *cobra.Command) (*initFlags, error) {
 	s3BucketPrefix, err := cmd.Flags().GetString("s3-bucket-prefix")
 	if err != nil {
 		return nil, fmt.Errorf("error reading --s3-bucket-prefix: %w", err)
+	}
+	s3Path, err := cmd.Flags().GetString("s3-path")
+	if err != nil {
+		return nil, fmt.Errorf("error reading --s3-path: %w", err)
 	}
 	s3AccessKeyID, err := cmd.Flags().GetString("s3-access-key-id")
 	if err != nil {
@@ -515,22 +583,23 @@ func parseAndValidateFlags(cmd *cobra.Command) (*initFlags, error) {
 	// Check if user explicitly provided any S3 flag
 	s3FlagsChanged := cmd.Flags().Changed("s3-endpoint") ||
 		cmd.Flags().Changed("s3-bucket-prefix") ||
+		cmd.Flags().Changed("s3-path") ||
 		cmd.Flags().Changed("s3-access-key-id") ||
 		cmd.Flags().Changed("s3-secret-access-key") ||
 		cmd.Flags().Changed("s3-insecure")
 	if s3FlagsChanged {
-		// Both endpoint and bucket-prefix are required when using S3
 		if s3Endpoint == "" {
 			return nil, fmt.Errorf("--s3-endpoint is required when using S3 storage")
 		}
-		if s3BucketPrefix == "" {
-			return nil, fmt.Errorf("--s3-bucket-prefix is required when using S3 storage")
+		if s3BucketPrefix == "" && s3Path == "" {
+			return nil, fmt.Errorf("--s3-bucket-prefix or --s3-path is required when using S3 storage")
 		}
 
 		storage = &storageConfig{
 			s3: &config.S3Config{
 				Endpoint:     s3Endpoint,
 				BucketPrefix: s3BucketPrefix,
+				Path:         s3Path,
 				Credentials: config.Credentials{
 					AccessKeyID:     s3AccessKeyID,
 					SecretAccessKey: s3SecretAccessKey,
@@ -538,102 +607,57 @@ func parseAndValidateFlags(cmd *cobra.Command) (*initFlags, error) {
 				Insecure: s3Insecure,
 			},
 		}
+		if err := storage.s3.Validate(); err != nil {
+			return nil, fmt.Errorf("invalid S3 flags: %w", err)
+		}
 	}
 
-	// Database configuration - only if user explicitly provided --db-type flag
 	dbType, err := cmd.Flags().GetString("db-type")
 	if err != nil {
 		return nil, fmt.Errorf("error reading --db-type: %w", err)
 	}
-	dbFlagsChanged := cmd.Flags().Changed("db-type")
-	if dbFlagsChanged {
-		if dbType != "sqlite" && dbType != "postgres" {
-			return nil, fmt.Errorf("--db-type must be 'sqlite' or 'postgres', got %q", dbType)
-		}
-
-		if storage == nil {
-			storage = &storageConfig{}
-		}
-		storage.database.Type = dbType
-
-		if dbType == "postgres" {
-			postgresURL, err := cmd.Flags().GetString("db-postgres-url")
-			if err != nil {
-				return nil, fmt.Errorf("error reading --db-postgres-url: %w", err)
-			}
-			if postgresURL == "" {
-				return nil, fmt.Errorf("--db-postgres-url is required when --db-type is 'postgres'")
-			}
-			// Validate URL format
-			if _, err := url.Parse(postgresURL); err != nil {
-				return nil, fmt.Errorf("invalid --db-postgres-url: %w", err)
-			}
-
-			storage.database.Postgres.URL = postgresURL
-			storage.database.Postgres.MaxOpenConns, err = cmd.Flags().GetInt("db-postgres-max-open-conns")
-			if err != nil {
-				return nil, fmt.Errorf("error reading --db-postgres-max-open-conns: %w", err)
-			}
-			storage.database.Postgres.MaxIdleConns, err = cmd.Flags().GetInt("db-postgres-max-idle-conns")
-			if err != nil {
-				return nil, fmt.Errorf("error reading --db-postgres-max-idle-conns: %w", err)
-			}
-			storage.database.Postgres.ConnMaxLifetime, err = cmd.Flags().GetString("db-postgres-conn-max-lifetime")
-			if err != nil {
-				return nil, fmt.Errorf("error reading --db-postgres-conn-max-lifetime: %w", err)
-			}
-
-			// Validate duration format if provided
-			if storage.database.Postgres.ConnMaxLifetime != "" {
-				if _, err := time.ParseDuration(storage.database.Postgres.ConnMaxLifetime); err != nil {
-					return nil, fmt.Errorf("invalid --db-postgres-conn-max-lifetime: %w", err)
-				}
-			}
-		}
+	if dbType != "postgres" {
+		return nil, fmt.Errorf("--db-type %q is not supported: PostgreSQL is the only supported database", dbType)
 	}
 
-	// Merge with base-config (flags take precedence per-setting)
-	if baseValues != nil {
-		if storage == nil {
-			storage = &storageConfig{}
-		}
-
-		// Use base-config S3 if no S3 flags were explicitly provided
-		if !s3FlagsChanged && baseValues.s3Config != nil {
-			if err := baseValues.s3Config.Validate(); err != nil {
-				return nil, fmt.Errorf("base-config s3: %w", err)
-			}
-			storage.s3 = baseValues.s3Config
-		}
-
-		// Use base-config database if --db-type was not explicitly set
-		if !dbFlagsChanged && baseValues.database.Type != "" {
-			storage.database = baseValues.database
-		}
+	// Database configuration starts from the base config, if any, and each
+	// database flag the user set overrides its own field.
+	database, err := databaseFromFlags(cmd, baseValues)
+	if err != nil {
+		return nil, err
 	}
 
-	// Apply default database type if still not set
-	if storage != nil && storage.database.Type == "" {
-		storage.database.Type = "sqlite"
+	if storage == nil {
+		storage = &storageConfig{}
+	}
+	storage.database = database
+
+	// Use base-config S3 if no S3 flags were explicitly provided
+	if baseValues != nil && !s3FlagsChanged && baseValues.s3Config != nil {
+		if err := baseValues.s3Config.Validate(); err != nil {
+			return nil, fmt.Errorf("base-config s3: %w", err)
+		}
+		storage.s3 = baseValues.s3Config
 	}
 
 	return &initFlags{
-		network:        network,
-		host:           host,
-		port:           port,
-		dataDir:        dataDir,
-		tempDir:        tempDir,
-		blobDir:        blobDir,
-		keyFile:        keyFile,
-		publicURL:      parsedURL,
-		walletPath:     walletPath,
-		lotusEndpoint:  lotusEndpoint,
-		lotusAuthToken: lotusAuthToken,
-		operatorEmail:  operatorEmail,
-		delegatorURL:   delegatorURL,
-		plcDirectory:   plcDirectory,
-		baseConfig:     baseValues,
-		storage:        storage,
+		network:               network,
+		host:                  host,
+		port:                  port,
+		dataDir:               dataDir,
+		tempDir:               tempDir,
+		blobDir:               blobDir,
+		keyFile:               keyFile,
+		publicURL:             parsedURL,
+		insecureDIDResolution: insecureDIDResolution,
+		walletPath:            walletPath,
+		lotusEndpoint:         lotusEndpoint,
+		lotusAuthToken:        lotusAuthToken,
+		operatorEmail:         operatorEmail,
+		delegatorURL:          delegatorURL,
+		plcDirectory:          plcDirectory,
+		baseConfig:            baseValues,
+		storage:               storage,
 	}, nil
 }
 
@@ -656,7 +680,7 @@ func createNode(ctx context.Context, flags *initFlags) (*fx.App, *service.PDPSer
 	}
 
 	cfg := appcfg.AppConfig{
-		Identity: lo.Must(config.IdentityConfig{KeyFile: flags.keyFile}.ToAppConfig()),
+		Identity: lo.Must(config.IdentityConfig{KeyFile: flags.keyFile}.ToAppConfig(*flags.publicURL, flags.insecureDIDResolution)),
 		Server: appcfg.ServerConfig{
 			Host:      flags.host,
 			Port:      flags.port,
@@ -1003,6 +1027,7 @@ func generateConfig(cfg *appcfg.AppConfig, flags *initFlags, ownerAddress common
 			Aggregation:  config.DefaultAggregationConfig(),
 		},
 		UCANService: config.UCANServiceConfig{
+			InsecureDIDResolution: flags.insecureDIDResolution,
 			Services: config.ServicesConfig{
 				Indexer: config.IndexingServiceConfig{
 					DID:   flags.baseConfig.indexingServiceDID,

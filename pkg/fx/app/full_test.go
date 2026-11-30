@@ -31,6 +31,13 @@ var storageVariants = map[string]testutil.TestConfigOption{
 			BucketPrefix: "piri-test-",
 		}
 	},
+	"s3 stores in a folder of a bucket": func(t *testing.T, cfg *app.AppConfig) {
+		cfg.Storage.DataDir = t.TempDir()
+		cfg.Storage.S3 = &app.S3Config{
+			Endpoint: "localhost:9000",
+			Path:     "piri-test/piri-0/",
+		}
+	},
 }
 
 // TestFullServerModule_ValidateApp ensures the full piri server's dependency
@@ -49,6 +56,21 @@ func TestFullServerModule_ValidateApp(t *testing.T) {
 			require.NoError(t, err)
 		})
 	}
+}
+
+// TestFullServerModule_ValidateAppWithPprof covers the graph with the pprof
+// listener configured, which the storage variants above leave off.
+func TestFullServerModule_ValidateAppWithPprof(t *testing.T) {
+	cfg := testutil.NewTestConfig(t, func(_ *testing.T, cfg *app.AppConfig) {
+		cfg.Server.PprofAddress = "127.0.0.1:6060"
+	})
+
+	err := fx.ValidateApp(
+		fx.NopLogger,
+		fxapp.FullServerModule(cfg),
+	)
+
+	require.NoError(t, err)
 }
 
 // TestInitModule_ValidateApp ensures the graph `piri register` runs with,

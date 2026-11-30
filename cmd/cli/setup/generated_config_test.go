@@ -74,7 +74,6 @@ func TestGeneratedConfig(t *testing.T) {
 			name: string(network),
 			args: []string{
 				"--network=" + string(network),
-				"--db-type=postgres",
 				"--db-postgres-url=postgres://piri:fixture-db-password@db.example.com:5432/piri",
 				"--db-postgres-max-open-conns=21",
 				"--db-postgres-max-idle-conns=19",
@@ -217,12 +216,20 @@ func TestGeneratedConfigFixtureIsComplete(t *testing.T) {
 		require.Equalf(t, key[len(key)-1], name,
 			"%s: mapstructure name differs from toml name", strings.Join(key, "."))
 	}
+	// The fixture cannot set both keys of a mutually exclusive pair, because
+	// init rejects such a config, so setting one of them covers the other.
+	// TestParseAndValidateFlags_BaseConfigS3Path covers repo.s3.path.
+	exclusiveAlternatives := map[string]string{"repo.s3.path": "repo.s3.bucket_prefix"}
+	covered := func(key []string) bool {
+		name := strings.Join(key, ".")
+		return defined[name] || defined[exclusiveAlternatives[name]]
+	}
 	for _, key := range tomlLeafKeys(reflect.TypeOf(full), nil, sameMapstructureName) {
-		require.Truef(t, defined[strings.Join(key, ".")],
+		require.Truef(t, covered(key),
 			"%s does not set %s; set it to a value init would not write on its own", path, strings.Join(key, "."))
 	}
 	for _, key := range tomlLeafKeys(reflect.TypeOf(base), nil, nil) {
-		require.Truef(t, defined[strings.Join(key, ".")],
+		require.Truef(t, covered(key),
 			"%s does not set %s, which init's base config parses", path, strings.Join(key, "."))
 	}
 
@@ -235,7 +242,8 @@ func TestGeneratedConfigFixtureIsComplete(t *testing.T) {
 			"%s sets %s, which neither serve nor init reads", path, key)
 	}
 
-	// What init writes from an empty base config: every key absent at once.
+	// What init writes from an empty base config: every key absent at once,
+	// but for the database URL, which init requires.
 	empty := filepath.Join(t.TempDir(), "empty.toml")
 	require.NoError(t, os.WriteFile(empty, nil, 0o600))
 	t.Setenv("PIRI_PDP_LOTUS_AUTH_TOKEN", "fixture-lotus-token")
@@ -244,6 +252,7 @@ func TestGeneratedConfigFixtureIsComplete(t *testing.T) {
 	require.NoError(t, err)
 	_, err = toml.Decode(string(generateGoldenConfig(t, []string{
 		"--base-config=" + empty, "--registrar-url=https://registrar.example.com",
+		"--db-postgres-url=postgres://piri@absent.example.com:5432/piri",
 	})), &absent)
 	require.NoError(t, err)
 	fixtureValues, absentValues := tomlLeafValues(fixture, ""), tomlLeafValues(absent, "")

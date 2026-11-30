@@ -7,8 +7,6 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
-	"github.com/fil-forge/piri/pkg/config/app"
 )
 
 func TestPostgresConfig_ToAppConfig(t *testing.T) {
@@ -63,37 +61,22 @@ func TestPostgresConfig_ToAppConfig(t *testing.T) {
 }
 
 func TestDatabaseConfig_ToAppConfig(t *testing.T) {
-	t.Run("sqlite type", func(t *testing.T) {
-		cfg := DatabaseConfig{Type: "sqlite"}
-		result, err := cfg.ToAppConfig()
-		require.NoError(t, err)
-		assert.Equal(t, app.DatabaseTypeSQLite, result.Type)
-	})
-
-	t.Run("empty type defaults to sqlite", func(t *testing.T) {
-		cfg := DatabaseConfig{}
-		result, err := cfg.ToAppConfig()
-		require.NoError(t, err)
-		assert.Equal(t, app.DatabaseTypeSQLite, result.Type)
-	})
-
-	t.Run("postgres type", func(t *testing.T) {
+	t.Run("postgres config", func(t *testing.T) {
 		cfg := DatabaseConfig{
-			Type: "postgres",
 			Postgres: PostgresConfig{
 				URL: "postgres://localhost/db",
 			},
 		}
 		result, err := cfg.ToAppConfig()
 		require.NoError(t, err)
-		assert.Equal(t, app.DatabaseTypePostgres, result.Type)
 		assert.Equal(t, "/db", result.Postgres.URL.Path)
 	})
 
-	t.Run("postgres without URL returns error", func(t *testing.T) {
-		cfg := DatabaseConfig{Type: "postgres"}
+	t.Run("missing URL returns error", func(t *testing.T) {
+		cfg := DatabaseConfig{}
 		_, err := cfg.ToAppConfig()
 		assert.Error(t, err)
+		assert.Contains(t, err.Error(), "URL is required")
 	})
 }
 
@@ -134,6 +117,9 @@ func TestRepoConfig_ToAppConfig_BlobDir(t *testing.T) {
 				DataDir: dataDir,
 				TempDir: t.TempDir(),
 				BlobDir: tc.blobDir,
+				Database: DatabaseConfig{
+					Postgres: PostgresConfig{URL: "postgres://localhost/db"},
+				},
 			}
 			result, err := cfg.ToAppConfig()
 			require.NoError(t, err)
@@ -141,6 +127,56 @@ func TestRepoConfig_ToAppConfig_BlobDir(t *testing.T) {
 				PDPStore:  result.PDPStore.Dir,
 				Publisher: result.Publisher.Dir,
 			})
+		})
+	}
+}
+
+func TestS3Config_Validate(t *testing.T) {
+	validConfigs := map[string]S3Config{
+		"bucket_prefix":            {Endpoint: "objects.example.com", BucketPrefix: "piri-"},
+		"path with a folder":       {Endpoint: "objects.example.com", Path: "fil-one/piri-0/"},
+		"path with a bucket alone": {Endpoint: "objects.example.com", Path: "fil-one"},
+	}
+	for description, cfg := range validConfigs {
+		t.Run("accepts "+description, func(t *testing.T) {
+			require.NoError(t, cfg.Validate())
+		})
+	}
+
+	invalidConfigs := []struct {
+		description string
+		cfg         S3Config
+		message     string
+	}{
+		{
+			description: "both bucket_prefix and path",
+			cfg:         S3Config{Endpoint: "objects.example.com", BucketPrefix: "piri-", Path: "fil-one/"},
+			message:     "mutually exclusive",
+		},
+		{
+			description: "neither bucket_prefix nor path",
+			cfg:         S3Config{Endpoint: "objects.example.com"},
+			message:     "bucket_prefix or path is required",
+		},
+		{
+			description: "a bucket_prefix with a slash",
+			cfg:         S3Config{Endpoint: "objects.example.com", BucketPrefix: "fil-one/piri-0/"},
+			message:     "set path to keep the objects in a folder",
+		},
+		{
+			description: "a path with no bucket before its first slash",
+			cfg:         S3Config{Endpoint: "objects.example.com", Path: "/piri-0/"},
+			message:     "must start with a bucket name",
+		},
+		{
+			description: "a path whose folder lacks a trailing slash",
+			cfg:         S3Config{Endpoint: "objects.example.com", Path: "fil-one/piri-0"},
+			message:     `must end with "/"`,
+		},
+	}
+	for _, tc := range invalidConfigs {
+		t.Run("rejects "+tc.description, func(t *testing.T) {
+			require.ErrorContains(t, tc.cfg.Validate(), tc.message)
 		})
 	}
 }

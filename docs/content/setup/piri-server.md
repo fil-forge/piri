@@ -38,7 +38,8 @@ piri init \
   --wallet-file=/path/to/wallet.hex \
   --lotus-endpoint=wss://YOUR_LOTUS_ENDPOINT/rpc/v1 \
   --operator-email=your-email@example.com \
-  --public-url=https://piri.example.com > config.toml
+  --public-url=https://piri.example.com \
+  --db-postgres-url="postgres://piri:CHANGE_ME@localhost:5432/piri?sslmode=disable" > config.toml
 ```
 </div>
 
@@ -54,7 +55,8 @@ piri init \
   --wallet-file=/path/to/wallet.hex \
   --lotus-endpoint=wss://YOUR_LOTUS_ENDPOINT/rpc/v1 \
   --operator-email=your-email@example.com \
-  --public-url=https://piri.example.com > config.toml
+  --public-url=https://piri.example.com \
+  --db-postgres-url="postgres://piri:CHANGE_ME@localhost:5432/piri?sslmode=disable" > config.toml
 ```
 </div>
 
@@ -70,6 +72,7 @@ Note: if you move the config file to your user config directory (e.g. `~/.config
 - `--lotus-endpoint`: WebSocket address of your Lotus node
 - `--operator-email`: Your email so the Forge team can contact you
 - `--public-url`: The public HTTPS address for your Piri node (use the domain from the [TLS setup](./tls-termination.md), like `https://piri.example.com`)
+- `--db-postgres-url`: Connection string for your [PostgreSQL database](./prerequisites.md#postgresql)
 
 If your Lotus endpoint requires an API token, export it before running the
 command; there is no flag for it, so it stays out of shell history and `ps`
@@ -92,7 +95,7 @@ export PIRI_PDP_LOTUS_AUTH_TOKEN=YOUR_TOKEN_HERE
 ✅ Configuration validated
 
 [2/6] Creating Piri node...
-✅ Node created with DID: did:key:z6MkhaXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX
+✅ Node created with DID: did:web:piri.example.com
 
 [3/6] Registering provider with contract...
 ⏳ Waiting for registration to be confirmed on-chain...
@@ -137,7 +140,7 @@ If the `--config` option is not provided, Piri will automatically load config fr
 ▐▌   █      █  ▀▘
 
 🔥 v0.2.4
-🆔 did:key:z6MkhaXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX
+🆔 did:web:piri.example.com
 Piri Running on: localhost:3000
 Piri Public Endpoint: https://piri.example.com
 ```
