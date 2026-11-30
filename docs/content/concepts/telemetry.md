@@ -164,6 +164,17 @@ for an example alert.
 |-------|-------------|
 | `stage` | `before_commp` when the blob's CommP was never computed (the delay saved it), `after_commp` when it was computed but not yet aggregated (`piri_pdp_pipeline_cancelled*`) |
 
+### Piece Upload Metrics
+
+Piece uploads the node is receiving, against
+[`pdp.piece.max_concurrent_uploads`](../configuration/pdp/piece.md#concurrent-uploads).
+See [Monitoring > Piece Uploads](../operator-guide/monitoring.md#piece-uploads).
+
+| Metric                                             | Type    | Unit  | Description                                  |
+|----------------------------------------------------|---------|-------|----------------------------------------------|
+| <nobr>`piri_pdp_piece_uploads_in_flight`</nobr>    | Gauge   | count | Piece uploads being received                 |
+| <nobr>`piri_pdp_piece_uploads_rejected`</nobr>     | Counter | count | Piece uploads refused with 503 because as many as `max_concurrent_uploads` were in flight |
+
 ### IPNI Publishing Metrics
 
 The advertisement queue's backlog. Publishing is asynchronous, so the

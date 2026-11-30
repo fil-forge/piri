@@ -18,6 +18,9 @@ const (
 	// or than policy permits. Distinct from KindInvalidInput so an uploader
 	// can tell "your body was too big" from "your request was malformed".
 	KindPayloadTooLarge
+	// KindUnavailable is a request the node cannot serve right now but may
+	// serve later, such as an upload past the cap on concurrent uploads.
+	KindUnavailable
 )
 
 // Error represents a service error with a kind

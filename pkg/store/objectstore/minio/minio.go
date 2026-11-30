@@ -92,11 +92,7 @@ func (s *Store) Put(ctx context.Context, key string, size uint64, body io.Reader
 		key,
 		body,
 		int64(size),
-		minio.PutObjectOptions{
-			ConcurrentStreamParts: true,
-			NumThreads:            4,
-			PartSize:              16 << 20, // 16 MiB; parallel path otherwise assumes a 5 TiB object
-		},
+		putOptions(size),
 	)
 	if err != nil {
 		log.Errorw("failed to put object", "bucket", s.bucket, "key", key, "size", size, "error", err)
@@ -118,6 +114,38 @@ func (s *Store) Put(ctx context.Context, key string, size uint64, body io.Reader
 	}
 	log.Debugw("put object", "bucket", s.bucket, "key", key, "size", size, "duration", time.Since(start))
 	return nil
+}
+
+const (
+	// singlePutMaxSize is the largest object sent in one PUT. minio-go streams
+	// such a PUT from the body without buffering it.
+	singlePutMaxSize = 16 << 20
+	// uploadPartSize and uploadThreads shape the multipart upload of a larger
+	// object. minio-go's parallel path allocates threads × part size up front
+	// for every upload, whatever the object's size: 16 MiB here. Two threads
+	// overlap reading the next part from the request body with sending the
+	// previous one to the store.
+	uploadPartSize = 8 << 20
+	uploadThreads  = 2
+)
+
+// putOptions decides how minio-go uploads an object of size bytes, and so how
+// much memory the upload holds: none beyond small I/O buffers for an object
+// of up to singlePutMaxSize, uploadThreads × uploadPartSize above it. The
+// memory per upload must stay fixed, because the number of uploads in flight
+// multiplies it.
+func putOptions(size uint64) minio.PutObjectOptions {
+	if size <= singlePutMaxSize {
+		// PartSize at least size keeps minio-go on the single streaming PUT.
+		return minio.PutObjectOptions{PartSize: singlePutMaxSize}
+	}
+	return minio.PutObjectOptions{
+		ConcurrentStreamParts: true,
+		NumThreads:            uploadThreads,
+		// The parallel path is told no object size, and would otherwise
+		// assume a 5 TiB object and size its parts to match.
+		PartSize: uploadPartSize,
+	}
 }
 
 var _ objectstore.Mover = (*Store)(nil)

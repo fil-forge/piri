@@ -1,10 +1,11 @@
 # Piece
 
-Bounds the size of a single piece (blob) this node will accept.
+Bounds the size of a single piece (blob) this node will accept, and how many uploads it receives at once.
 
 | Key | Default | Env | Dynamic |
 |-----|---------|-----|---------|
 | `pdp.piece.max_padded_size` | `268435456` (256 MiB) | `PIRI_PDP_PIECE_MAX_PADDED_SIZE` | Yes |
+| `pdp.piece.max_concurrent_uploads` | `64` | `PIRI_PDP_PIECE_MAX_CONCURRENT_UPLOADS` | No |
 
 ## Overview
 
@@ -75,9 +76,25 @@ An upload already in flight when the limit is lowered is re-checked against the 
 Lowering the limit bounds **future ingest only**.
 Pieces accepted under a higher limit remain stored and keep proving for as long as they are in a data set, from their proof cache layer like any piece above 32 MiB — raising the limit temporarily does not shed the obligation when it is lowered again.
 
+## Concurrent uploads
+
+`max_concurrent_uploads` is how many piece uploads (`PUT /pdp/piece/upload/{id}`) the node receives at once.
+An upload past it is refused with `503 Service Unavailable` and a `Retry-After: 10` header, before any of its body is read, and the client should send it again after that many seconds.
+
+Every upload holds memory until it ends, so this limit bounds what uploads cost the node.
+With an S3 store, an upload of up to 16 MiB streams to the store and holds almost nothing; a larger one holds 16 MiB of part buffers (two 8 MiB parts in flight).
+The Go heap grows up to about twice its live size between collections, so the default of 64 keeps uploads within about 2 GiB.
+Size the node's memory limit with that in mind before raising the value, and lower it on a node with less memory.
+
+`piri_pdp_piece_uploads_in_flight` and `piri_pdp_piece_uploads_rejected` ([telemetry](../../concepts/telemetry.md)) show how close the node runs to the limit.
+A steady rate of rejections means clients send more uploads than the node accepts at once: their uploads take longer, but none is lost to the node running out of memory.
+
+The value must be zero (the default) or positive. A change takes effect on restart.
+
 ## TOML
 
 ```toml
 [pdp.piece]
 max_padded_size = 268435456
+max_concurrent_uploads = 64
 ```

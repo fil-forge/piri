@@ -98,6 +98,8 @@ Piri emits OpenTelemetry metrics and traces for detailed observability.
 | `piri_pdp_task_last_success_timestamp_seconds` | When each PDP task last finished a run without a retryable error |
 | `piri_pdp_db_pool_acquires_waited` | PDP database acquires that waited for a free connection (rising share means the pool is too small) |
 | `piri_pdp_db_pool_acquire_wait_seconds` | Time those acquires spent waiting |
+| `piri_pdp_piece_uploads_in_flight` | Piece uploads being received, against `pdp.piece.max_concurrent_uploads` |
+| `piri_pdp_piece_uploads_rejected` | Piece uploads refused with 503 at that cap |
 
 ### Setting Up Metrics Collection
 
@@ -369,6 +371,27 @@ max by (node) (piri_pdp_commp_due_blobs_oldest_seconds{job="forge/piri"}) > 600
 max by (node) (piri_pdp_aggregated_blobs_oldest_seconds{job="forge/piri"}) > 600
 ```
 
+### Piece Uploads
+
+Each piece upload holds memory until it ends, and
+[`pdp.piece.max_concurrent_uploads`](../configuration/pdp/piece.md#concurrent-uploads)
+caps how many the node receives at once. An upload past the cap is refused
+with `503 Service Unavailable` and `Retry-After: 10`, and its client sends it
+again later.
+
+| Metric | Unit | Labels | What It Tells You |
+|--------|------|--------|-------------------|
+| `piri_pdp_piece_uploads_in_flight` | count | | Uploads being received. Its peak against the cap is how much headroom the node has |
+| `piri_pdp_piece_uploads_rejected` | count | | Uploads refused at the cap. Each costs its client a retry; the client keeps its data and sends it again |
+
+```promql
+# More than 100 uploads refused in 15 minutes: clients send more uploads at
+# once than the node takes. A few refusals in a burst are the cap working.
+# Raise max_concurrent_uploads if the node has the memory for it (about 32 MiB
+# per upload), or add nodes.
+sum by (node) (increase(piri_pdp_piece_uploads_rejected{job="forge/piri"}[15m])) > 100
+```
+
 ### PDP Database Pool
 
 Every PDP task and every `blob/accept` shares one Postgres connection pool,
@@ -469,6 +492,7 @@ Recommended alerts:
 | No `PDPv0_Prove` run finished in 1.5 proving periods (`piri_pdp_task_last_success_timestamp_seconds`) | Critical | Verify node is running and healthy |
 | An aggregated blob has waited over 10 minutes to be added on chain (`piri_pdp_aggregated_blobs_oldest_seconds`) | Warning | Check logs for the `PDPAddRoots` task and the chain RPC; raise `batch_size` if roots are landing but too slowly |
 | A tenth of PDP database acquires waited for a connection over 15 minutes (`piri_pdp_db_pool_acquires_waited`) | Warning | Raise `pool_max_conns` on the Postgres URL |
+| Over 100 piece uploads refused at the concurrency cap in 15 minutes (`piri_pdp_piece_uploads_rejected`) | Warning | Check memory headroom, then raise `pdp.piece.max_concurrent_uploads` or add capacity |
 
 ## Regular Checks
 
