@@ -13,6 +13,7 @@ import (
 	"github.com/fil-forge/libforge/testutil"
 
 	"github.com/fil-forge/piri/pkg/database/harmonytx"
+	"github.com/fil-forge/piri/pkg/pdp/piece"
 	"github.com/fil-forge/piri/pkg/store/blobstore"
 )
 
@@ -130,9 +131,7 @@ func TestFinalizeRemoval_RefusesCallerTransaction(t *testing.T) {
 func TestReapDiscardedUploads_CommitsWriteBeforeDroppingData(t *testing.T) {
 	w := setupUploadTest(t)
 	ctx := t.Context()
-	ds := &deleteHookDatastore{Datastore: dssync.MutexWrap(datastore.NewMapDatastore())}
-	w.bs = blobstore.NewStagingStore(blobstore.NewDatastoreStore(ds), NewStagingIndex(w.svc.db))
-	w.svc.blobstore = w.bs
+	ds := hookUploadBlobstore(t, w)
 
 	data := testutil.RandomBytes(t, 64)
 	p := w.allocate(t, testutil.RandomDID(t), len(data), day())
@@ -140,17 +139,9 @@ func TestReapDiscardedUploads_CommitsWriteBeforeDroppingData(t *testing.T) {
 	require.NoError(t, w.bs.Stage(ctx, p.UploadID, uint64(len(data)), bytes.NewReader(data)))
 	w.ageDiscards(t)
 
-	rowVersion := func() string {
-		var xmin string
-		readCommitted(t, func() error {
-			return w.svc.db.QueryRow(context.Background(),
-				`SELECT xmin::text FROM pdp_piece_uploads WHERE id = $1`, p.UploadID).Scan(&xmin)
-		})
-		return xmin
-	}
-	before := rowVersion()
+	before := w.rowVersion(t, p.UploadID)
 	var rewrittenAtDelete []bool
-	ds.onDelete = func() { rewrittenAtDelete = append(rewrittenAtDelete, rowVersion() != before) }
+	ds.onDelete = func() { rewrittenAtDelete = append(rewrittenAtDelete, w.rowVersion(t, p.UploadID) != before) }
 	require.NoError(t, w.svc.reapDiscardedUploads(ctx))
 
 	require.Equal(t, []bool{true}, rewrittenAtDelete)
@@ -165,4 +156,78 @@ func TestReapDiscardedUploads_RefusesCallerTransaction(t *testing.T) {
 		return w.svc.reapDiscardedUploads(ctx)
 	})
 	require.ErrorContains(t, err, "called in a transaction")
+}
+
+// An upload of content another upload already holds drops its own data only
+// once a write to its row has committed: what says the other upload holds
+// the content may be a commit that a failover loses.
+func TestUploadUnhashed_DuplicateCommitsWriteBeforeDroppingData(t *testing.T) {
+	w := setupUploadTest(t)
+	ds := hookUploadBlobstore(t, w)
+	data := testutil.RandomBytes(t, 256)
+	first := w.allocate(t, testutil.RandomDID(t), len(data), day())
+	require.NoError(t, w.upload(t, first, data))
+	dup := w.allocate(t, testutil.RandomDID(t), len(data), day())
+
+	before := w.rowVersion(t, dup.UploadID)
+	var rewrittenAtDelete []bool
+	ds.onDelete = func() { rewrittenAtDelete = append(rewrittenAtDelete, w.rowVersion(t, dup.UploadID) != before) }
+	require.NoError(t, w.upload(t, dup, data))
+
+	require.Equal(t, []bool{true}, rewrittenAtDelete)
+}
+
+// An upload discarded while it completes drops its data only once a write to
+// its discarded row has committed: the discard may be a commit that a
+// failover loses.
+func TestUploadUnhashed_DiscardedWhileCompletingCommitsWriteBeforeDroppingData(t *testing.T) {
+	w := setupUploadTest(t)
+	ctx := t.Context()
+	ds := hookUploadBlobstore(t, w)
+	data := testutil.RandomBytes(t, 256)
+	p := w.allocate(t, testutil.RandomDID(t), len(data), day())
+
+	var afterDiscard string
+	var rewrittenAtDelete []bool
+	ds.onDelete = func() {
+		// The discard's own drop of the data comes before afterDiscard is
+		// known, and is the discarding session's to make.
+		if afterDiscard != "" {
+			rewrittenAtDelete = append(rewrittenAtDelete, w.rowVersion(t, p.UploadID) != afterDiscard)
+		}
+	}
+	w.svc.allocationStore = &discardingAllocations{AllocationStore: w.allocs, discard: func() {
+		require.NoError(t, w.svc.DiscardUpload(ctx, p.UploadID))
+		_, err := w.allocs.ReleasePending(ctx, p)
+		require.NoError(t, err)
+		afterDiscard = w.rowVersion(t, p.UploadID)
+	}}
+	require.Error(t, w.upload(t, p, data), "the upload's allocation was released")
+
+	require.Equal(t, []bool{true}, rewrittenAtDelete)
+}
+
+// hookUploadBlobstore puts the upload world's blobstore on a datastore whose
+// deletes can be watched.
+func hookUploadBlobstore(t *testing.T, w *uploadWorld) *deleteHookDatastore {
+	t.Helper()
+	ds := &deleteHookDatastore{Datastore: dssync.MutexWrap(datastore.NewMapDatastore())}
+	w.bs = blobstore.NewStagingStore(blobstore.NewDatastoreStore(ds), NewStagingIndex(w.svc.db))
+	w.svc.blobstore = w.bs
+	reader, err := piece.NewStoreReader(w.bs)
+	require.NoError(t, err)
+	w.svc.pieceReader = reader
+	return ds
+}
+
+// rowVersion returns the committed version (xmin) of the upload's row, which
+// every write to the row changes.
+func (w *uploadWorld) rowVersion(t *testing.T, id string) string {
+	t.Helper()
+	var xmin string
+	readCommitted(t, func() error {
+		return w.svc.db.QueryRow(context.Background(),
+			`SELECT xmin::text FROM pdp_piece_uploads WHERE id = $1`, id).Scan(&xmin)
+	})
+	return xmin
 }

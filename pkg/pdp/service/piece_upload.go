@@ -249,6 +249,17 @@ func (p *PDPService) uploadUnhashedPiece(ctx context.Context, pieceUpload types.
 		}
 	}
 	if held && !discarded {
+		// Whatever says another upload holds the content may be a commit
+		// that a failover loses, so the row is rewritten first, in a commit
+		// of its own, which returns only once a synchronous standby holds it.
+		// See touchUpload.
+		live, err := p.touchUpload(ctx, id, true)
+		if err != nil {
+			return types.WrapError(types.KindInternal, fmt.Sprintf("failed to confirm piece upload ID %s before dropping its data", pieceUpload.ID), err)
+		}
+		discarded = !live
+	}
+	if held && !discarded {
 		// The data goes before the row, so a node stopping in between leaves
 		// a row the expiry task reaps, never data nothing refers to.
 		if err := p.blobstore.Unstage(ctx, id); err != nil {
@@ -272,12 +283,22 @@ func (p *PDPService) uploadUnhashedPiece(ctx context.Context, pieceUpload types.
 // which the release may have read before they were recorded. The claim's
 // bytes, if any, are queued for removal, which re-checks every claim first.
 // The upload writes nothing more, so its marked row goes once its data has.
+//
+// The discard was read through a statement that changed no row, so the row
+// is rewritten first (see touchUpload). A row already gone was reaped by the
+// expiry task, which dropped the data after a commit of its own.
 func (p *PDPService) releaseDiscardedUpload(ctx context.Context, id string, pending allocation.Pending) error {
-	if err := p.blobstore.Unstage(ctx, id); err != nil {
-		return types.WrapError(types.KindInternal, "failed to drop data of discarded upload", err)
+	present, err := p.touchUpload(ctx, id, false)
+	if err != nil {
+		return types.WrapError(types.KindInternal, fmt.Sprintf("failed to confirm discard of upload ID %s", id), err)
 	}
-	if _, err := p.db.Exec(ctx, `DELETE FROM pdp_piece_uploads WHERE id = $1`, id); err != nil {
-		return types.WrapError(types.KindInternal, fmt.Sprintf("failed to delete discarded upload ID %s", id), err)
+	if present {
+		if err := p.blobstore.Unstage(ctx, id); err != nil {
+			return types.WrapError(types.KindInternal, "failed to drop data of discarded upload", err)
+		}
+		if _, err := p.db.Exec(ctx, `DELETE FROM pdp_piece_uploads WHERE id = $1`, id); err != nil {
+			return types.WrapError(types.KindInternal, fmt.Sprintf("failed to delete discarded upload ID %s", id), err)
+		}
 	}
 	released, err := p.allocationStore.ReleasePending(ctx, pending)
 	if err != nil {
@@ -289,6 +310,35 @@ func (p *PDPService) releaseDiscardedUpload(ctx context.Context, id string, pend
 		}
 	}
 	return types.NewErrorf(types.KindNotFound, "allocation %s was released while upload %s completed", pending.Allocation, id)
+}
+
+// touchUpload rewrites the upload's row unchanged, in a commit of its own,
+// and reports whether it found the row; with onlyLive, only a row not yet
+// discarded counts. Under synchronous replication that commit returns only
+// once the standby holds every commit read before it, including one whose own
+// wait for the standby was cancelled, so data dropped afterwards is never
+// dropped on the strength of a row that a failover can lose. A statement that
+// changes no row does not wait, so a false result covers nothing.
+func (p *PDPService) touchUpload(ctx context.Context, id string, onlyLive bool) (bool, error) {
+	if harmonytx.InTransaction(ctx) {
+		return false, fmt.Errorf("touching upload %s: called in a transaction, so the rewrite would not commit before the data goes", id)
+	}
+	var touched int
+	var err error
+	if onlyLive {
+		touched, err = p.db.Exec(ctx, `
+			UPDATE pdp_piece_uploads SET discarded_at = discarded_at
+			WHERE id = $1 AND discarded_at IS NULL
+		`, id)
+	} else {
+		touched, err = p.db.Exec(ctx, `
+			UPDATE pdp_piece_uploads SET discarded_at = discarded_at WHERE id = $1
+		`, id)
+	}
+	if err != nil {
+		return false, err
+	}
+	return touched > 0, nil
 }
 
 // DiscardUpload drops an upload that has not completed: whatever data it
