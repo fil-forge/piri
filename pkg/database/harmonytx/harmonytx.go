@@ -62,6 +62,13 @@ func Run(ctx context.Context, db *harmonydb.DB, f func(ctx context.Context, tx *
 	return errors.Join(errs...)
 }
 
+// InTransaction reports whether ctx carries a transaction, which Run would
+// join instead of committing on its own.
+func InTransaction(ctx context.Context) bool {
+	_, ok := ctx.Value(ctxKey{}).(*state)
+	return ok
+}
+
 // AfterCommit registers fn to run once the transaction ctx carries commits.
 // Outside a transaction it runs fn at once, since nothing is left to commit.
 func AfterCommit(ctx context.Context, fn func(context.Context) error) error {
