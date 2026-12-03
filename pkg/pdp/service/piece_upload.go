@@ -286,16 +286,18 @@ func (p *PDPService) uploadUnhashedPiece(ctx context.Context, pieceUpload types.
 //
 // The discard was read through a statement that changed no row, so the row
 // is rewritten first (see touchUpload). A row already gone was reaped by the
-// expiry task, which dropped the data after a commit of its own.
+// expiry task, after a commit of its own that the standby holds the discard
+// by. The reap may have run while the upload was still writing, so the data
+// is dropped either way: no row is left for a later pass to find it by.
 func (p *PDPService) releaseDiscardedUpload(ctx context.Context, id string, pending allocation.Pending) error {
 	present, err := p.touchUpload(ctx, id, false)
 	if err != nil {
 		return types.WrapError(types.KindInternal, fmt.Sprintf("failed to confirm discard of upload ID %s", id), err)
 	}
+	if err := p.blobstore.Unstage(ctx, id); err != nil {
+		return types.WrapError(types.KindInternal, "failed to drop data of discarded upload", err)
+	}
 	if present {
-		if err := p.blobstore.Unstage(ctx, id); err != nil {
-			return types.WrapError(types.KindInternal, "failed to drop data of discarded upload", err)
-		}
 		if _, err := p.db.Exec(ctx, `DELETE FROM pdp_piece_uploads WHERE id = $1`, id); err != nil {
 			return types.WrapError(types.KindInternal, fmt.Sprintf("failed to delete discarded upload ID %s", id), err)
 		}

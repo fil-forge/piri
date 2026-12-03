@@ -296,6 +296,30 @@ func TestUploadUnhashed_DiscardedWhileCompleting(t *testing.T) {
 	require.ErrorIs(t, err, store.ErrNotFound, "no pending record is left")
 }
 
+// TestUploadUnhashed_ReapedWhileCompleting: an upload still being written
+// when the expiry task reaps its discarded row finds the row gone when it
+// completes. The data it wrote after the reap has no row left for a later
+// pass to find, so the upload drops it.
+func TestUploadUnhashed_ReapedWhileCompleting(t *testing.T) {
+	w := setupUploadTest(t)
+	ctx := t.Context()
+	data := testutil.RandomBytes(t, 256)
+	p := w.allocate(t, testutil.RandomDID(t), len(data), day())
+	w.svc.allocationStore = &discardingAllocations{AllocationStore: w.allocs, discard: func() {
+		require.NoError(t, w.svc.DiscardUpload(ctx, p.UploadID))
+		_, err := w.allocs.ReleasePending(ctx, p)
+		require.NoError(t, err)
+		w.ageDiscards(t)
+		require.NoError(t, w.svc.reapDiscardedUploads(ctx))
+		// The upload's write lands after the reap dropped the data.
+		require.NoError(t, w.bs.Stage(ctx, p.UploadID, uint64(len(data)), bytes.NewReader(data)))
+	}}
+
+	require.Error(t, w.upload(t, p, data), "the upload's allocation was released")
+
+	require.False(t, w.uploadData(t, p.UploadID), "the data written after the reap is gone")
+}
+
 // TestUploadUnhashed_DuplicateDiscardedWhileCompleting: the same, for an
 // upload of content another upload already staged. The discard releases only
 // what the duplicate recorded; the staged copy and its entry stay.

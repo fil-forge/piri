@@ -103,10 +103,11 @@ func (p *PDPService) expireAllocation(ctx context.Context, listed allocation.Pen
 }
 
 // reapDiscardedUploads drops the data and the rows of uploads discarded at
-// least discardedUploadAge ago. Their upload has completed or stopped by then:
-// one that completed after its discard already dropped both, so a row left is
-// one whose upload stopped before completing, and whose data, if it wrote
-// any, nothing else refers to.
+// least discardedUploadAge ago. One that completed after its discard already
+// dropped both, so a row left is one whose upload stopped before completing,
+// or is still being written. Nothing else refers to its data, if it wrote
+// any, and an upload still writing drops what it writes after the reap when
+// it completes.
 //
 // The uploads are listed by an UPDATE that rewrites their rows unchanged, in
 // a commit of its own. Under synchronous replication that commit returns only
