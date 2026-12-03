@@ -10,7 +10,7 @@ import (
 	"github.com/filecoin-project/curio/harmony/harmonydb"
 
 	appconfig "github.com/fil-forge/piri/pkg/config/app"
-	"github.com/fil-forge/piri/pkg/pdp/service"
+	"github.com/fil-forge/piri/pkg/pdp/types"
 	"github.com/fil-forge/piri/pkg/wallet"
 )
 
@@ -22,7 +22,7 @@ var log = logging.Logger("curiopdp")
 //   - eth_keys (role='pdp'): message.SenderETH (every PDP tx) and
 //     contract.FSRegister (registration) sign by reading the private key from
 //     this table, NOT from Piri's wallet.
-//   - pdp_services (service_label = the node's service.ServiceLabel): FK
+//   - pdp_services (service_label = types.ServiceLabel): FK
 //     target for pdp_data_sets / pdp_data_set_creates / pdp_piece_uploads /
 //     pdp_piecerefs, so the row must exist before CreateProofSet or a piece
 //     upload.
@@ -31,7 +31,7 @@ var log = logging.Logger("curiopdp")
 // (imported before fxApp.Start during `piri init`, or already persisted in the
 // serve path) and before any task/init step needs it. Idempotent. Mirrors
 // Curio's own provisioning in web/api/webrpc/pdp.go.
-func provisionPDPState(lc fx.Lifecycle, db *harmonydb.DB, wlt *wallet.LocalWallet, cfg appconfig.PDPServiceConfig, label service.ServiceLabel) {
+func provisionPDPState(lc fx.Lifecycle, db *harmonydb.DB, wlt *wallet.LocalWallet, cfg appconfig.PDPServiceConfig) {
 	owner := cfg.OwnerAddress
 	lc.Append(fx.Hook{
 		OnStart: func(ctx context.Context) error {
@@ -65,22 +65,22 @@ func provisionPDPState(lc fx.Lifecycle, db *harmonydb.DB, wlt *wallet.LocalWalle
 				log.Infow("provisioned owner key into eth_keys", "address", owner.Hex(), "role", "pdp")
 			}
 
-			// pdp_services row for the node's service label. The pubkey here is
+			// pdp_services row for types.ServiceLabel. The pubkey here is
 			// a placeholder (the dataset-create path verifies its EIP-712 signature
 			// on-chain, not against this row); the upload-auth path will eventually
 			// need the real service pubkey.
 			var hasSvc bool
-			if err := db.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM pdp_services WHERE service_label = $1)`, string(label)).Scan(&hasSvc); err != nil {
+			if err := db.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM pdp_services WHERE service_label = $1)`, types.ServiceLabel).Scan(&hasSvc); err != nil {
 				return fmt.Errorf("checking for existing pdp_services row: %w", err)
 			}
 			if !hasSvc {
 				if _, err := db.Exec(ctx,
 					`INSERT INTO pdp_services (service_label, pubkey) VALUES ($1, $2)`,
-					string(label), ownerKey.PublicKey,
+					types.ServiceLabel, ownerKey.PublicKey,
 				); err != nil {
 					return fmt.Errorf("provisioning pdp_services row: %w", err)
 				}
-				log.Infow("provisioned pdp_services row", "service_label", string(label))
+				log.Infow("provisioned pdp_services row", "service_label", types.ServiceLabel)
 			}
 			return nil
 		},
