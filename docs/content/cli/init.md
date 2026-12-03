@@ -12,7 +12,7 @@ This is a **one-time setup command** that prepares your node to participate in t
 
 After initialization completes, you use the generated config file with `piri serve` to start your node. You typically only run `piri init` once per node setup.
 
-This command is **idempotent** - running it multiple times with the same parameters is safe and will reuse existing resources (like your proof set) rather than creating duplicates.
+This command is **idempotent** - running it multiple times with the same parameters and the same database is safe and will reuse existing resources (like your proof set) rather than creating duplicates. See [Proof set](#proof-set) for how init finds the proof set.
 
 ## Prerequisites
 
@@ -48,7 +48,26 @@ All flags are required:
 | `--public-url <url>` | Public HTTPS URL where your node will be accessible. The node's DID is derived from it, so it must have no path |
 | `--db-postgres-url <url>` | PostgreSQL connection string (e.g., `postgres://piri:secret@localhost:5432/piri?sslmode=disable`) |
 
+`--require-existing-proof-set` is optional. It makes init fail instead of creating a proof set; see [Proof set](#proof-set).
+
 `--blob-dir <path>` is optional. It keeps blob bytes and IPNI adverts in a directory other than `--data-dir`, and `init` writes it into the generated config as [`repo.blob_dir`](../configuration/repo/index.md#blob_dir).
+
+## Proof set
+
+A node has one proof set, and creating it costs a 0.1 FIL fee. Init reads the node's PostgreSQL database to decide whether to create one:
+
+- If the database holds one proof set, init uses it.
+- If an earlier run sent the creation transaction and stopped before it was confirmed, init waits for that transaction instead of sending another, and uses the proof set it creates. While it waits, it prints the transaction hash and how long it has been waiting. If the transaction failed, init exits with an error naming it, and running init again creates a new proof set.
+- If the database holds more than one proof set, or more than one unconfirmed creation, init exits with an error, since it cannot tell which belongs to the node.
+- Otherwise, init creates a proof set and pays the fee.
+
+Init run against an empty or wrong database therefore creates a second proof set, and the node starts on it.
+
+### `--require-existing-proof-set`
+
+With `--require-existing-proof-set`, init never creates a proof set. It checks before sending any transaction, including the provider registration, and exits non-zero unless the database holds exactly one confirmed proof set. A creation that is still waiting for confirmation does not count. The error names the PostgreSQL host and database init read (never the password) and the transaction hash of any unconfirmed creation.
+
+Pass the flag on every run that should find an existing node, such as a restart, or a standby taking over a promoted database after a failover. Run init without it only to provision a new node.
 
 ## Authenticated Lotus endpoints
 
