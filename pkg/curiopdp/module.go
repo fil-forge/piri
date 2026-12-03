@@ -44,7 +44,6 @@ const MachineIDTag = `name:"harmony_machine_id"`
 var Module = fx.Module("curio-pdp",
 	fx.Provide(
 		ProvideHarmonyDB,
-		service.ProvideServiceLabel,
 		provideChainSched,
 		provideAlerting,
 		provideWatcher,

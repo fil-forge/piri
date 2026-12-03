@@ -24,7 +24,7 @@ import (
 	"go.opentelemetry.io/otel/metric"
 	"go.uber.org/fx"
 
-	"github.com/fil-forge/piri/pkg/pdp/service"
+	"github.com/fil-forge/piri/pkg/pdp/types"
 )
 
 // metricsQueryTimeout bounds each database read made while collecting, so a
@@ -537,7 +537,7 @@ func startPDPMetrics(ctx context.Context, meter metric.Meter, head *chainHead, s
 // serve command configures before wiring. Task history is filtered to the
 // engine's own machine identity, which is how harmonytask records the node
 // that completed a task.
-func registerPDPMetrics(lc fx.Lifecycle, db *harmonydb.DB, label service.ServiceLabel, ec ethchain.EthClient, cs *chainsched.CurioChainSched, eng *harmonytask.TaskEngine) error {
+func registerPDPMetrics(lc fx.Lifecycle, db *harmonydb.DB, ec ethchain.EthClient, cs *chainsched.CurioChainSched, eng *harmonytask.TaskEngine) error {
 	head := &chainHead{}
 	if err := cs.AddHandler(head.update); err != nil {
 		return fmt.Errorf("registering chain head metrics handler: %w", err)
@@ -546,7 +546,7 @@ func registerPDPMetrics(lc fx.Lifecycle, db *harmonydb.DB, label service.Service
 	if err != nil {
 		return fmt.Errorf("binding PDPVerifier for metrics: %w", err)
 	}
-	src := newDBMetricsSource(db, string(label), eng.Host(), verifier)
+	src := newDBMetricsSource(db, types.ServiceLabel, eng.Host(), verifier)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	lc.Append(fx.Hook{
