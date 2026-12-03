@@ -82,6 +82,11 @@ func addInitFlags(cmd *cobra.Command) {
 	cmd.Flags().String("lotus-endpoint", "", "API endpoint of the Lotus node Piri will use to interact with the blockchain")
 	cmd.Flags().String("operator-email", "", "Email address of the piri operator (your email address for contact with the Forge team)")
 	cmd.Flags().String("public-url", "", "URL Piri will advertise to the Forge network")
+	cmd.Flags().Bool(
+		"require-existing-proof-set",
+		false,
+		"Fail unless the database already holds this node's proof set, instead of creating one and paying the creation fee",
+	)
 
 	cobra.CheckErr(cmd.MarkFlagRequired("data-dir"))
 	cobra.CheckErr(cmd.MarkFlagRequired("temp-dir"))
@@ -156,6 +161,9 @@ type initFlags struct {
 	operatorEmail         string
 	delegatorURL          string
 	plcDirectory          string
+	// requireExistingProofSet makes init fail unless the database already
+	// holds exactly one confirmed proof set.
+	requireExistingProofSet bool
 	// baseConfig holds values from --base-config or network presets
 	baseConfig *baseConfigValues
 	// storage holds storage backend configuration (S3/Postgres)
@@ -542,6 +550,11 @@ func parseAndValidateFlags(cmd *cobra.Command) (*initFlags, error) {
 		}
 	}
 
+	requireExistingProofSet, err := cmd.Flags().GetBool("require-existing-proof-set")
+	if err != nil {
+		return nil, fmt.Errorf("error reading --require-existing-proof-set: %w", err)
+	}
+
 	host, err := cmd.Flags().GetString("host")
 	if err != nil {
 		return nil, fmt.Errorf("error reading --host: %w", err)
@@ -641,23 +654,24 @@ func parseAndValidateFlags(cmd *cobra.Command) (*initFlags, error) {
 	}
 
 	return &initFlags{
-		network:               network,
-		host:                  host,
-		port:                  port,
-		dataDir:               dataDir,
-		tempDir:               tempDir,
-		blobDir:               blobDir,
-		keyFile:               keyFile,
-		publicURL:             parsedURL,
-		insecureDIDResolution: insecureDIDResolution,
-		walletPath:            walletPath,
-		lotusEndpoint:         lotusEndpoint,
-		lotusAuthToken:        lotusAuthToken,
-		operatorEmail:         operatorEmail,
-		delegatorURL:          delegatorURL,
-		plcDirectory:          plcDirectory,
-		baseConfig:            baseValues,
-		storage:               storage,
+		network:                 network,
+		host:                    host,
+		port:                    port,
+		dataDir:                 dataDir,
+		tempDir:                 tempDir,
+		blobDir:                 blobDir,
+		keyFile:                 keyFile,
+		publicURL:               parsedURL,
+		insecureDIDResolution:   insecureDIDResolution,
+		walletPath:              walletPath,
+		lotusEndpoint:           lotusEndpoint,
+		lotusAuthToken:          lotusAuthToken,
+		operatorEmail:           operatorEmail,
+		delegatorURL:            delegatorURL,
+		plcDirectory:            plcDirectory,
+		requireExistingProofSet: requireExistingProofSet,
+		baseConfig:              baseValues,
+		storage:                 storage,
 	}, nil
 }
 
@@ -810,9 +824,64 @@ func registerWithContract(ctx context.Context, cmd *cobra.Command, id ucan.Issue
 	}
 }
 
-// setupProofSet creates or finds an existing proof set
-func setupProofSet(ctx context.Context, cmd *cobra.Command, pdpSvc *service.PDPService) (uint64, error) {
-	proofSets, err := pdpSvc.ListProofSets(ctx)
+// proofSetService is the part of the PDP service init uses to find, adopt or
+// create the node's proof set.
+type proofSetService interface {
+	ListProofSets(ctx context.Context) ([]types.ProofSet, error)
+	PendingProofSetCreates(ctx context.Context) ([]common.Hash, error)
+	CreateProofSet(ctx context.Context) (common.Hash, error)
+	GetProofSetStatus(ctx context.Context, txHash common.Hash) (*types.ProofSetStatus, error)
+}
+
+var _ proofSetService = (*service.PDPService)(nil)
+
+// proofSetPollInterval is how often init checks on a proof set creation.
+const proofSetPollInterval = 10 * time.Second
+
+// postgresLocation names the database a Postgres URL points at by host and
+// database name. It leaves out the user and password.
+func postgresLocation(u url.URL) string {
+	return fmt.Sprintf("Postgres database %q on host %s", strings.TrimPrefix(u.Path, "/"), u.Host)
+}
+
+// requireExistingProofSet returns nil when the database holds exactly one
+// confirmed proof set. Otherwise it returns an error naming the database it
+// read (db) and any unresolved creation. A pending creation does not count.
+func requireExistingProofSet(ctx context.Context, svc proofSetService, db url.URL) error {
+	where := postgresLocation(db)
+	proofSets, err := svc.ListProofSets(ctx)
+	if err != nil {
+		return fmt.Errorf("listing proof sets in %s: %w", where, err)
+	}
+	switch {
+	case len(proofSets) == 1:
+		return nil
+	case len(proofSets) > 1:
+		ids := make([]string, len(proofSets))
+		for i, ps := range proofSets {
+			ids[i] = fmt.Sprint(ps.ID)
+		}
+		return fmt.Errorf("%s holds %d proof sets (IDs %s), and a node needs exactly one", where, len(proofSets), strings.Join(ids, ", "))
+	}
+
+	pending, err := svc.PendingProofSetCreates(ctx)
+	if err != nil {
+		return fmt.Errorf("listing unresolved proof set creations in %s: %w", where, err)
+	}
+	msg := fmt.Sprintf("no proof set found in %s, so this node was never initialised against this database.", where)
+	if len(pending) > 0 {
+		msg += fmt.Sprintf(" Unresolved proof set creation: transaction %s; running init without the flag waits for it instead of creating another.", joinHashes(pending))
+	}
+	msg += " Creating a proof set means running piri init without --require-existing-proof-set, which pays the proof set creation fee."
+	return errors.New(msg)
+}
+
+// setupProofSet returns the node's proof set ID. It uses the one proof set
+// the database holds, or waits for the one unresolved creation, or creates a
+// proof set and waits for it. It refuses more than one proof set or more than
+// one unresolved creation, since it cannot tell which belongs to this node.
+func setupProofSet(ctx context.Context, cmd *cobra.Command, svc proofSetService, poll time.Duration) (uint64, error) {
+	proofSets, err := svc.ListProofSets(ctx)
 	if err != nil {
 		return 0, fmt.Errorf("listing proof sets: %w", err)
 	}
@@ -826,26 +895,64 @@ func setupProofSet(ctx context.Context, cmd *cobra.Command, pdpSvc *service.PDPS
 		return proofSets[0].ID, nil
 	}
 
-	// Create new proof set
-	cmd.PrintErrln("📝 Creating new proof set...")
-	tx, err := pdpSvc.CreateProofSet(ctx)
+	pending, err := svc.PendingProofSetCreates(ctx)
 	if err != nil {
-		return 0, fmt.Errorf("creating proof set: %w", err)
+		return 0, fmt.Errorf("listing unresolved proof set creations: %w", err)
 	}
 
+	var tx common.Hash
+	switch len(pending) {
+	case 0:
+		cmd.PrintErrln("📝 Creating new proof set...")
+		tx, err = svc.CreateProofSet(ctx)
+		if err != nil {
+			return 0, fmt.Errorf("creating proof set: %w", err)
+		}
+	case 1:
+		tx = pending[0]
+		cmd.PrintErrf("🔁 Found an unresolved proof set creation (tx %s); waiting for it instead of creating another\n", tx.Hex())
+	default:
+		return 0, fmt.Errorf("%d unresolved proof set creations, cannot tell which belongs to this node: transactions %s", len(pending), joinHashes(pending))
+	}
+
+	return waitForProofSet(ctx, cmd, svc, tx, poll)
+}
+
+// waitForProofSet polls the creation in transaction tx every poll until it
+// records a proof set, and returns the proof set's ID. It returns an error if
+// the transaction failed.
+func waitForProofSet(ctx context.Context, cmd *cobra.Command, svc proofSetService, tx common.Hash, poll time.Duration) (uint64, error) {
 	cmd.PrintErrf("⏳ Waiting for proof set creation to be confirmed on-chain (tx %s)...\n", tx.Hex())
+	start := time.Now()
+	ticker := time.NewTicker(poll)
+	defer ticker.Stop()
 	for {
-		time.Sleep(10 * time.Second)
-		status, err := pdpSvc.GetProofSetStatus(ctx, tx)
+		select {
+		case <-ctx.Done():
+			return 0, ctx.Err()
+		case <-ticker.C:
+		}
+		status, err := svc.GetProofSetStatus(ctx, tx)
 		if err != nil {
 			return 0, fmt.Errorf("getting proof set status: %w", err)
 		}
-		cmd.PrintErrf("   Transaction status: %s\n", status.TxStatus)
+		if status.Failed {
+			return 0, fmt.Errorf("proof set creation transaction %s failed on chain (status %q), so no proof set was created; running init again creates a new one", tx.Hex(), status.TxStatus)
+		}
 		if status.ID > 0 {
 			cmd.PrintErrf("✅ Proof set created with ID: %d\n", status.ID)
 			return status.ID, nil
 		}
+		cmd.PrintErrf("   Transaction %s status: %s (waiting %s)\n", tx.Hex(), status.TxStatus, time.Since(start).Round(time.Second))
 	}
+}
+
+func joinHashes(hashes []common.Hash) string {
+	s := make([]string, len(hashes))
+	for i, h := range hashes {
+		s[i] = h.Hex()
+	}
+	return strings.Join(s, ", ")
 }
 
 // registerWithDelegator handles registration with the delegator service.
@@ -1096,6 +1203,14 @@ func doInit(cmd *cobra.Command, _ []string) error {
 
 	// Step 3: Register with the smart contract (Curio's contract.FSRegister)
 	cmd.PrintErrln("[3/6] Registering provider with contract...")
+	// A guarded run checks for the proof set before sending any transaction,
+	// so one against the wrong database or wallet changes nothing on chain.
+	if flags.requireExistingProofSet {
+		if err := requireExistingProofSet(ctx, pdpSvc, cfg.Storage.Database.Postgres.URL); err != nil {
+			return err
+		}
+		cmd.PrintErrln("✅ Found this node's proof set (--require-existing-proof-set)")
+	}
 	providerID, err := registerWithContract(ctx, cmd, cfg.Identity.Issuer, pdpSvc)
 	if err != nil {
 		return err
@@ -1105,7 +1220,7 @@ func doInit(cmd *cobra.Command, _ []string) error {
 
 	// Step 4: Create or find proof set
 	cmd.PrintErrln("[4/6] Setting up proof set...")
-	proofSetID, err := setupProofSet(ctx, cmd, pdpSvc)
+	proofSetID, err := setupProofSet(ctx, cmd, pdpSvc, proofSetPollInterval)
 	if err != nil {
 		return err
 	}
