@@ -19,6 +19,7 @@ import (
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 
 	"github.com/fil-forge/piri/pkg/internal/testutil"
+	"github.com/fil-forge/piri/pkg/pdp/types"
 )
 
 // fakeVerifier answers GetDataSetLastProvenEpoch from a map, and fails for a
@@ -302,7 +303,7 @@ func TestDBMetricsSource(t *testing.T) {
 	insertHistory("PDPSync", t0.Add(4*time.Hour), true, host) // not exported
 
 	// Proof set 4's chain read fails; 2 is unrecoverable, so it is not read.
-	src := newDBMetricsSource(db, pdpServiceLabel, host, fakeVerifier{1: 950, 2: 800})
+	src := newDBMetricsSource(db, "storacha", host, fakeVerifier{1: 950, 2: 800})
 	now := t0.Add(5 * time.Hour)
 	src.now = func() time.Time { return now }
 
@@ -371,11 +372,11 @@ func TestDBMetricsSource_ReportsTheOldestConfirmedAddCurioHasNotRecorded(t *test
 	ctx := context.Background()
 	pieceRef := parkSizedPiece(t, db, anyPiece(t, 1, 40<<20), 40<<20, 64<<20)
 	_, err := db.Exec(ctx, `INSERT INTO pdp_services (pubkey, service_label) VALUES ($1, $2), ($3, 'other')`,
-		[]byte{2}, pdpServiceLabel, []byte{3})
+		[]byte{2}, types.ServiceLabel, []byte{3})
 	require.NoError(t, err)
 	_, err = db.Exec(ctx, `
 		INSERT INTO pdp_data_sets (id, create_message_hash, service) VALUES
-			(1, '0x1', $1), (2, '0x2', $1), (3, '0x3', 'other')`, pdpServiceLabel)
+			(1, '0x1', $1), (2, '0x2', $1), (3, '0x3', 'other')`, types.ServiceLabel)
 	require.NoError(t, err)
 
 	yes, no := boolPtr(true), boolPtr(false)
@@ -389,7 +390,7 @@ func TestDBMetricsSource_ReportsTheOldestConfirmedAddCurioHasNotRecorded(t *test
 	// Proof set 3 belongs to another service.
 	insertPieceAdd(t, db, pieceRef, 3, "0xc1", ptr(300), "confirmed", yes, yes, false)
 
-	sets, err := newDBMetricsSource(db, pdpServiceLabel, "any-host", fakeVerifier{}).proofSets(ctx)
+	sets, err := newDBMetricsSource(db, types.ServiceLabel, "any-host", fakeVerifier{}).proofSets(ctx)
 	require.NoError(t, err)
 
 	require.Equal(t, []proofSetState{

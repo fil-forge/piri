@@ -71,5 +71,6 @@ func (p *PDPService) GetProofSetStatus(ctx context.Context, txHash common.Hash) 
 		TxStatus: txStatus,
 		Created:  create.DataSetCreated,
 		ID:       id,
+		Service:  create.Service,
 	}, nil
 }

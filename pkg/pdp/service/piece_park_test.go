@@ -19,14 +19,14 @@ func parkAndReadCacheFlag(t *testing.T, seed string, paddedSize int64) bool {
 	db := piritestutil.NewHarmonyDB(t)
 	_, err := db.Exec(ctx, `
 		INSERT INTO pdp_services (id, pubkey, service_label)
-		VALUES (1, $1, 'storacha') ON CONFLICT DO NOTHING
-	`, []byte{1})
+		VALUES (1, $1, $2) ON CONFLICT DO NOTHING
+	`, []byte{1}, types.ServiceLabel)
 	require.NoError(t, err)
 
 	commpV2, _ := testPiece(t, seed)
 	pieceCid, err := cid.Decode(commpV2)
 	require.NoError(t, err)
-	svc := &PDPService{db: db}
+	svc := &PDPService{db: db, name: types.ServiceLabel}
 	require.NoError(t, svc.ParkPiece(ctx, types.ParkPieceRequest{
 		Blob:       mustMultihash(t, seed),
 		PieceCID:   pieceCid,

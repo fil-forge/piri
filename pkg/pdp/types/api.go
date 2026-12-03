@@ -16,6 +16,8 @@ type ProofSetStatus struct {
 	TxStatus string
 	Created  bool
 	ID       uint64
+	// Service is the PDP service label the creation is recorded under.
+	Service string
 }
 
 type ProofSet struct {

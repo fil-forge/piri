@@ -40,7 +40,7 @@ func (p *PDPHandler) handleGetProofSetCreationStatus(c *echo.Context) error {
 	resp := httpapi.ProofSetStatusResponse{
 		CreateMessageHash: status.TxHash.String(),
 		ProofsetCreated:   status.Created,
-		Service:           "storacha",
+		Service:           status.Service,
 		TxStatus:          status.TxStatus,
 		OK:                nil,
 		ProofSetId:        &status.ID,

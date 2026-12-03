@@ -36,7 +36,7 @@ func (p *PDPService) ParkPiece(ctx context.Context, params types.ParkPieceReques
 		// would cost a SaveCache task that builds nothing.
 		if _, err := tx.Exec(
 			`INSERT INTO pdp_piecerefs (service, piece_cid, piece_ref, needs_save_cache) VALUES ($1, $2, $3, $4)`,
-			"storacha", params.PieceCID.String(), refID,
+			p.name, params.PieceCID.String(), refID,
 			params.PaddedSize > int64(proof.MIN_PADDED_PIECE_SIZE_FOR_CACHE)); err != nil {
 			return false, fmt.Errorf("failed to create pdp_piecerefs entry: %w", err)
 		}

@@ -17,6 +17,7 @@ import (
 	"github.com/fil-forge/libforge/identity"
 	"github.com/fil-forge/piri/pkg/admin/httpapi"
 	"github.com/fil-forge/piri/pkg/config"
+	"github.com/fil-forge/piri/pkg/pdp/types"
 	"github.com/fil-forge/ucantone/multikey"
 )
 
@@ -205,7 +206,7 @@ func (c *Client) ReloadConfig(ctx context.Context) (*httpapi.ConfigResponse, err
 
 func createAuthBearerTokenFromID(id multikey.Signer) (string, error) {
 	claims := jwt.MapClaims{
-		"service_name": "storacha",
+		"service_name": types.ServiceLabel,
 	}
 
 	token := jwt.NewWithClaims(jwt.SigningMethodEdDSA, claims)
