@@ -22,6 +22,11 @@ import (
 // everything per pass and only acts when it can prove nothing references
 // the bytes. Idempotent. The request joins the caller's transaction when the
 // context carries one.
+//
+// A request for a blob already queued clears the sweep's confirmation (see
+// finalizeRemoval): every path that drops a blob's last claim comes here in
+// the same transaction, so a confirmation committed before that change is
+// not taken for one after it.
 func (p *PDPService) RemovePiece(ctx context.Context, blob multihash.Multihash) (retErr error) {
 	log.Infow("queueing piece removal", "blob", blob.String())
 	defer func() {
@@ -33,7 +38,7 @@ func (p *PDPService) RemovePiece(ctx context.Context, blob multihash.Multihash) 
 	if err := harmonytx.Run(ctx, p.db, func(ctx context.Context, tx *harmonydb.Tx) error {
 		_, err := tx.Exec(`
 			INSERT INTO pdp_pending_piece_removals (digest) VALUES ($1)
-			ON CONFLICT (digest) DO NOTHING
+			ON CONFLICT (digest) DO UPDATE SET confirmed_at = NULL
 		`, []byte(blob))
 		return err
 	}); err != nil {
@@ -66,7 +71,9 @@ func (p *PDPService) RemovePiece(ctx context.Context, blob multihash.Multihash) 
 //  5. Once nothing on-chain or in-pipeline references the piece, the blob
 //     is finalized: bookkeeping rows (data-set pieces, piece refs, parked
 //     pieces, commp mapping) are deleted and the bytes are released. Claims
-//     are re-checked immediately before deletion.
+//     are re-checked immediately before deletion, and the removal is
+//     confirmed in a commit of its own before the bytes go (see
+//     finalizeRemoval).
 //
 // Each sweep is incremental and safe to run repeatedly.
 func (p *PDPService) ProcessPendingRemovals(ctx context.Context) error {
@@ -330,17 +337,81 @@ func (p *PDPService) cancelPipelineEntry(ctx context.Context, blob multihash.Mul
 // finalizeRemoval deletes the blob's bytes and every bookkeeping row tied to
 // its piece: confirmed-removed data-set piece rows, the pdp_piecerefs /
 // parked_piece_refs / parked_pieces chain, the mhash→commp mapping, and the
-// pending-removal row itself. It holds the blob's lock from the claim check
-// to the commit: an accept or an allocate takes the same lock before it
-// checks for the bytes and claims them, so a blob revived after this sweep
-// pass classified it has its claim committed by the time the check runs, and
-// the removal is cancelled instead. commp is the v2 piece CID string, empty
-// when the blob never had a mapping; the v1 form the pdpv0 tables key on is
+// pending-removal row itself. commp is the v2 piece CID string, empty when
+// the blob never had a mapping; the v1 form the pdpv0 tables key on is
 // derived here.
+//
+// It runs two transactions, and each holds the blob's lock from its claim
+// check to its commit: an accept or an allocate takes the same lock before it
+// checks for the bytes and claims them, so a blob revived after this sweep
+// pass classified it has its claim committed by the time a check runs, and
+// the removal is cancelled instead.
+//
+// The first transaction finds no claim and stamps the pending row. The second
+// finds no claim and the stamp still set, and deletes the bytes. Under
+// synchronous replication a commit that changes a row returns only once the
+// standby holds every earlier commit, including one whose own wait for the
+// standby was cancelled. The stamp's commit therefore shows that the standby
+// holds everything this pass read, the release behind the removal included,
+// and the bytes never go on the strength of a row that a failover can lose. A
+// release between the two transactions clears the stamp (RemovePiece), and
+// the next pass confirms the removal again.
+//
+// It must not run in a caller's transaction, which the stamp would join
+// instead of committing before the bytes go.
 func (p *PDPService) finalizeRemoval(ctx context.Context, blob multihash.Multihash, commp string) error {
-	var cancelled bool
+	if harmonytx.InTransaction(ctx) {
+		return fmt.Errorf("finalizing removal of blob %s: called in a transaction, so its confirmation would not commit before the bytes go", blob.String())
+	}
+	confirmed, err := p.confirmRemoval(ctx, blob)
+	if err != nil {
+		return fmt.Errorf("confirming removal of blob %s: %w", blob.String(), err)
+	}
+	if !confirmed {
+		return nil
+	}
+	return p.releaseConfirmedRemoval(ctx, blob, commp)
+}
+
+// confirmRemoval stamps the blob's pending removal once no space holds a
+// claim on the blob, and reports whether it did. A blob with a claim has its
+// removal cancelled instead. A removal no longer pending is not stamped: an
+// UPDATE that changes no row does not wait for the standby either.
+func (p *PDPService) confirmRemoval(ctx context.Context, blob multihash.Multihash) (bool, error) {
+	var confirmed bool
 	err := harmonytx.Run(ctx, p.db, func(ctx context.Context, tx *harmonydb.Tx) error {
-		cancelled = false
+		confirmed = false
+		if err := p.allocationStore.LockBlob(ctx, blob); err != nil {
+			return err
+		}
+		revived, err := p.blobHasClaims(ctx, blob)
+		if err != nil {
+			return err
+		}
+		if revived {
+			return p.cancelPendingRemoval(ctx, blob)
+		}
+		stamped, err := tx.Exec(`
+			UPDATE pdp_pending_piece_removals SET confirmed_at = now() WHERE digest = $1
+		`, []byte(blob))
+		if err != nil {
+			return fmt.Errorf("stamping pending removal: %w", err)
+		}
+		confirmed = stamped == 1
+		return nil
+	})
+	return confirmed, err
+}
+
+// releaseConfirmedRemoval deletes the bytes and the bookkeeping rows of a
+// removal that confirmRemoval stamped, unless a claim or a release has come
+// since. The stamp is read after the claims: a release that dropped a claim
+// cleared the stamp in the same commit, so one the claim check did not see
+// was still uncommitted then, and the check saw the claim instead.
+func (p *PDPService) releaseConfirmedRemoval(ctx context.Context, blob multihash.Multihash, commp string) error {
+	var cancelled, unconfirmed bool
+	err := harmonytx.Run(ctx, p.db, func(ctx context.Context, tx *harmonydb.Tx) error {
+		cancelled, unconfirmed = false, false
 		if err := p.allocationStore.LockBlob(ctx, blob); err != nil {
 			return err
 		}
@@ -351,6 +422,19 @@ func (p *PDPService) finalizeRemoval(ctx context.Context, blob multihash.Multiha
 		if revived {
 			cancelled = true
 			return p.cancelPendingRemoval(ctx, blob)
+		}
+		var stamped bool
+		if err := tx.QueryRow(`
+			SELECT EXISTS (
+				SELECT 1 FROM pdp_pending_piece_removals
+				WHERE digest = $1 AND confirmed_at IS NOT NULL
+			)
+		`, []byte(blob)).Scan(&stamped); err != nil {
+			return fmt.Errorf("checking removal confirmation: %w", err)
+		}
+		if !stamped {
+			unconfirmed = true
+			return nil
 		}
 
 		// The bytes go while the lock is held. Should the rows below fail to
@@ -418,7 +502,10 @@ func (p *PDPService) finalizeRemoval(ctx context.Context, blob multihash.Multiha
 	if err != nil {
 		return fmt.Errorf("finalizing removal of blob %s: %w", blob.String(), err)
 	}
-	if !cancelled {
+	switch {
+	case unconfirmed:
+		log.Infow("piece removal requested again since its confirmation; confirming on the next pass", "blob", blob.String())
+	case !cancelled:
 		log.Infow("finalized piece removal", "blob", blob.String())
 	}
 	return nil

@@ -30,6 +30,12 @@ The aggregation pipeline keeps each PDP aggregate on the `pdp_blob_pipeline` row
 
 Earlier versions stored aggregates in a LevelDB store under `{data_dir}/aggregator`. Piri no longer opens that directory, and operators can delete it after upgrading. On upgrade, every aggregate that is not yet retired is folded again from its pipeline rows. An aggregate whose AddRoots transaction landed before the upgrade but whose rows were not yet retired is added on-chain a second time.
 
+## Synchronous Replication
+
+Piri can run on a PostgreSQL primary that replicates synchronously to a standby. A commit then returns only once the standby holds it and every earlier commit. If an operator cancels or terminates a backend while it waits for the standby, its commit becomes visible on the primary without being replicated, and a failover to the standby loses it.
+
+Piri does not delete blob data on the strength of such a commit, apart from the after-commit steps of the session that made it. The removal sweep stamps a removal (`pdp_pending_piece_removals.confirmed_at`) in a commit of its own before it deletes the blob's bytes, and the discarded-upload reaper rewrites the upload rows in a commit of its own before it drops their staged data. An upload that finds its content already held, or finds itself discarded while it completes, rewrites its own row the same way before it drops its data. Each of those commits returns only once the standby holds everything read before it. The cancelled commit itself stays exposed: do not cancel or terminate a backend whose wait event is `SyncRep`.
+
 ## Characteristics
 
 - **Connection Pooling**: Configurable max connections and idle pool size

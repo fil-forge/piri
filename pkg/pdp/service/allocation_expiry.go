@@ -103,17 +103,30 @@ func (p *PDPService) expireAllocation(ctx context.Context, listed allocation.Pen
 }
 
 // reapDiscardedUploads drops the data and the rows of uploads discarded at
-// least discardedUploadAge ago. Their upload has completed or stopped by then:
-// one that completed after its discard already dropped both, so a row left is
-// one whose upload stopped before completing, and whose data, if it wrote
-// any, nothing else refers to.
+// least discardedUploadAge ago. One that completed after its discard already
+// dropped both, so a row left is one whose upload stopped before completing,
+// or is still being written. Nothing else refers to its data, if it wrote
+// any, and an upload still writing drops what it writes after the reap when
+// it completes.
+//
+// The uploads are listed by an UPDATE that rewrites their rows unchanged, in
+// a commit of its own. Under synchronous replication that commit returns only
+// once the standby holds every commit it read, including a discard whose own
+// wait for the standby was cancelled, so no data goes on the strength of a
+// discard that a failover can lose. discarded_at bounds nothing here: it is
+// when the discarding transaction began, not when it became visible.
 func (p *PDPService) reapDiscardedUploads(ctx context.Context) error {
+	if harmonytx.InTransaction(ctx) {
+		return fmt.Errorf("reaping discarded uploads: called in a transaction, so their listing would not commit before their data goes")
+	}
 	var rows []struct {
 		ID string `db:"id"`
 	}
-	if err := p.db.Select(ctx, &rows,
-		`SELECT id FROM pdp_piece_uploads WHERE discarded_at < $1`,
-		time.Now().Add(-discardedUploadAge)); err != nil {
+	if err := p.db.Select(ctx, &rows, `
+		UPDATE pdp_piece_uploads SET discarded_at = discarded_at
+		WHERE discarded_at < $1
+		RETURNING id
+	`, time.Now().Add(-discardedUploadAge)); err != nil {
 		return fmt.Errorf("listing discarded uploads: %w", err)
 	}
 	var merr *multierror.Error
