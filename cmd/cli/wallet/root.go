@@ -51,6 +51,8 @@ You may then import 'wallet.hex' via this command`,
 func init() {
 	Cmd.AddCommand(ListCmd)
 	Cmd.AddCommand(ImportCmd)
+	Cmd.AddCommand(RemoveCmd)
+	Cmd.AddCommand(RotateWorkerCmd)
 }
 
 func doList(cmd *cobra.Command, _ []string) error {
