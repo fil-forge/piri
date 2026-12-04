@@ -11,6 +11,7 @@ import (
 
 	"github.com/curiostorage/harmonyquery"
 	"github.com/ethereum/go-ethereum/accounts/abi/bind"
+	"github.com/ethereum/go-ethereum/common"
 	"github.com/filecoin-project/curio/harmony/harmonydb"
 	"github.com/filecoin-project/curio/harmony/harmonytask"
 	"github.com/filecoin-project/curio/lib/chainsched"
@@ -89,11 +90,21 @@ type proofSetState struct {
 	// set, read from the chain rather than the database; nil when the read
 	// failed or the set is unrecoverable.
 	LastProvenEpoch *int64 `db:"-"`
+	// RetryEpoch is set when Curio has deferred the set's proving after a
+	// failed nextProvingPeriod or init message, as one sent from a key the
+	// registry no longer names as worker; nil when proving is not deferred.
+	RetryEpoch *int64 `db:"proving_retry_epoch"`
 	// UntrackedAddPiecesEpoch is the epoch the set's oldest addPieces transaction
 	// confirmed at, among those that succeeded on chain but whose pieces
 	// Curio has not recorded (add_message_ok TRUE, pieces_added FALSE); nil
 	// when there are none.
 	UntrackedAddPiecesEpoch *int64 `db:"untracked_add_pieces_confirmed_epoch"`
+}
+
+// balanceReader reads an address's FIL balance. Curio's EthClient implements
+// it.
+type balanceReader interface {
+	BalanceAt(ctx context.Context, account common.Address, blockNumber *big.Int) (*big.Int, error)
 }
 
 // lastProvenReader reads when PDPVerifier last accepted a proof for a proof
@@ -115,6 +126,10 @@ type pdpMetricsSource interface {
 	// oldestPendingProofCache returns how long the oldest piece still waiting
 	// for its proof cache layer has been parked, zero when none waits.
 	oldestPendingProofCache(ctx context.Context) (time.Duration, error)
+	// workerBalance returns the eth_keys pdp key, which pays the gas of every
+	// PDP message, and its balance in attoFIL; ok is false when eth_keys does
+	// not hold exactly one pdp key.
+	workerBalance(ctx context.Context) (addr common.Address, balance *big.Int, ok bool, err error)
 }
 
 // dbMetricsSource is pdpMetricsSource over the harmony database, plus
@@ -122,6 +137,8 @@ type pdpMetricsSource interface {
 type dbMetricsSource struct {
 	db       *harmonydb.DB
 	verifier lastProvenReader
+	// balances reads the worker's balance; nil leaves the balance unreported.
+	balances balanceReader
 	service  string
 	host     string
 
@@ -154,7 +171,7 @@ func (s *dbMetricsSource) proofSets(ctx context.Context) ([]proofSetState, error
 	// idx_pdp_data_set_piece_adds_unprocessed.
 	if err := s.db.Select(ctx, &rows, `
 		SELECT d.id, d.prove_at_epoch, d.challenge_window, d.proving_period,
-		       d.unrecoverable_proving_failure_epoch,
+		       d.unrecoverable_proving_failure_epoch, d.proving_retry_epoch,
 		       dd.created_at AS drain_queued_at,
 		       ua.confirmed_epoch AS untracked_add_pieces_confirmed_epoch
 		FROM pdp_data_sets d
@@ -197,6 +214,25 @@ func (s *dbMetricsSource) proofSets(ctx context.Context) ([]proofSetState, error
 // failure themselves; see the metric's description.
 func (s *dbMetricsSource) poolStat() harmonyquery.PoolStat {
 	return s.db.Stat()
+}
+
+func (s *dbMetricsSource) workerBalance(ctx context.Context) (common.Address, *big.Int, bool, error) {
+	if s.balances == nil {
+		return common.Address{}, nil, false, nil
+	}
+	var keys []string
+	if err := s.db.Select(ctx, &keys, `SELECT address FROM eth_keys WHERE role = 'pdp'`); err != nil {
+		return common.Address{}, nil, false, fmt.Errorf("reading the pdp key: %w", err)
+	}
+	if len(keys) != 1 {
+		return common.Address{}, nil, false, nil
+	}
+	addr := common.HexToAddress(keys[0])
+	balance, err := s.balances.BalanceAt(ctx, addr, nil)
+	if err != nil {
+		return common.Address{}, nil, false, fmt.Errorf("reading the balance of %s: %w", addr.Hex(), err)
+	}
+	return addr, balance, true, nil
 }
 
 func (s *dbMetricsSource) oldestPendingProofCache(ctx context.Context) (time.Duration, error) {
@@ -326,6 +362,22 @@ func startPDPMetrics(ctx context.Context, meter metric.Meter, head *chainHead, s
 	if err != nil {
 		return fmt.Errorf("create unrecoverable proof sets gauge: %w", err)
 	}
+	deferred, err := meter.Int64ObservableGauge(
+		"piri_pdp_proofsets_deferred",
+		metric.WithDescription("Number of this node's proof sets whose proving Curio has deferred after a failed nextProvingPeriod or init message (pdp_data_sets.proving_retry_epoch set). Curio retries about a day later, so a deferred set misses the proving periods in between"),
+		metric.WithUnit("{proof_set}"),
+	)
+	if err != nil {
+		return fmt.Errorf("create deferred proof sets gauge: %w", err)
+	}
+	workerBalance, err := meter.Float64ObservableGauge(
+		"piri_pdp_worker_balance_fil",
+		metric.WithDescription("FIL balance of the worker, the eth_keys pdp key that pays the gas of every PDP message, by address. A worker that cannot pay misses proving deadlines"),
+		metric.WithUnit("FIL"),
+	)
+	if err != nil {
+		return fmt.Errorf("create worker balance gauge: %w", err)
+	}
 	lastProven, err := meter.Int64ObservableGauge(
 		"piri_pdp_proofset_last_proven_epoch",
 		metric.WithDescription("Epoch at which PDPVerifier last accepted a proof for the proof set, read from the chain on each collection (getDataSetLastProvenEpoch). It advances once per proving period while proving works; a value more than a proving period behind the chain head means proofs are not landing, whatever the cause"),
@@ -437,11 +489,14 @@ func startPDPMetrics(ctx context.Context, meter metric.Meter, head *chainHead, s
 			if err != nil {
 				log.Warnw("measuring proof sets", "error", err)
 			} else {
-				var unrecoverableCount int64
+				var unrecoverableCount, deferredCount int64
 				for _, ps := range sets {
 					if ps.UnrecoverableEpoch != nil {
 						unrecoverableCount++
 						continue
+					}
+					if ps.RetryEpoch != nil {
+						deferredCount++
 					}
 					attrs := metric.WithAttributes(attribute.String("proof_set", strconv.FormatInt(ps.ID, 10)))
 					if ps.LastProvenEpoch != nil {
@@ -466,6 +521,17 @@ func startPDPMetrics(ctx context.Context, meter metric.Meter, head *chainHead, s
 					}
 				}
 				o.ObserveInt64(unrecoverable, unrecoverableCount)
+				o.ObserveInt64(deferred, deferredCount)
+			}
+
+			qctx, cancel = context.WithTimeout(ctx, metricsQueryTimeout)
+			addr, balance, ok, err := src.workerBalance(qctx)
+			cancel()
+			if err != nil {
+				log.Warnw("measuring the worker balance", "error", err)
+			} else if ok {
+				fil, _ := new(big.Float).Quo(new(big.Float).SetInt(balance), big.NewFloat(1e18)).Float64()
+				o.ObserveFloat64(workerBalance, fil, metric.WithAttributes(attribute.String("address", addr.Hex())))
 			}
 
 			pool := src.poolStat()
@@ -503,6 +569,8 @@ func startPDPMetrics(ctx context.Context, meter metric.Meter, head *chainHead, s
 		challengeWindow,
 		provingPeriod,
 		unrecoverable,
+		deferred,
+		workerBalance,
 		lastProven,
 		drainQueued,
 		untrackedAddPieces,
@@ -545,6 +613,7 @@ func registerPDPMetrics(lc fx.Lifecycle, db *harmonydb.DB, ec ethchain.EthClient
 		return fmt.Errorf("binding PDPVerifier for metrics: %w", err)
 	}
 	src := newDBMetricsSource(db, pdpServiceLabel, eng.Host(), verifier)
+	src.balances = ec
 
 	ctx, cancel := context.WithCancel(context.Background())
 	lc.Append(fx.Hook{
