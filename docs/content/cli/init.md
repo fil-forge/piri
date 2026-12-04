@@ -48,6 +48,8 @@ All flags are required:
 | `--public-url <url>` | Public HTTPS URL where your node will be accessible. The node's DID is derived from it, so it must have no path |
 | `--db-postgres-url <url>` | PostgreSQL connection string (e.g., `postgres://piri:secret@localhost:5432/piri?sslmode=disable`) |
 
+`--payee-address <address>` is optional. It sets the Ethereum address that receives the node's storage payments, which defaults to the wallet's address. A `pdp.payee_address` in `--base-config` sets it too, and the flag takes precedence. The address needs its `0x` prefix, and a mixed-case address must carry a valid EIP-55 checksum. It applies only when init first registers the node; on a registered node it changes nothing on chain, and init warns if the registry holds a different payee. Init writes it into the generated config as [`pdp.payee_address`](../configuration/pdp/index.md#payee_address).
+
 `--require-existing-proof-set` is optional. It makes init fail instead of creating a proof set; see [Proof set](#proof-set).
 
 `--blob-dir <path>` is optional. It keeps blob bytes and IPNI adverts in a directory other than `--data-dir`, and `init` writes it into the generated config as [`repo.blob_dir`](../configuration/repo/index.md#blob_dir).

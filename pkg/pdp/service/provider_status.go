@@ -51,6 +51,7 @@ func (p *PDPService) GetProviderStatus(ctx context.Context) (types.GetProviderSt
 	}
 
 	result.ID = providerInfoView.ID.Uint64()
+	result.Worker = providerInfoView.ServiceProvider
 	result.Payee = providerInfoView.Payee
 	result.IsRegistered = isRegistered
 	result.IsActive = providerInfoView.IsActive

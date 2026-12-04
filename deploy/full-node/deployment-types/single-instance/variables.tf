@@ -115,3 +115,9 @@ variable "operator_email" {
   description = "Email address of the piri operator"
   type        = string
 }
+
+variable "payee_address" {
+  description = "Payee wallet address passed to piri init as --payee-address. Leave empty to be paid in the wallet in wallet_hex_content. Piri records it when the node first registers; changing it later does nothing"
+  type        = string
+  default     = ""
+}

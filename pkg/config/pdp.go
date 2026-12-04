@@ -2,6 +2,7 @@ package config
 
 import (
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"math/big"
 	"math/bits"
@@ -38,6 +39,7 @@ type PDPServiceConfig struct {
 	Contracts      ContractAddresses    `mapstructure:"contracts" validate:"required" toml:"contracts,omitempty"`
 	ChainID        string               `mapstructure:"chain_id" validate:"required" flag:"chain-id" toml:"chain_id,omitempty"`
 	PayerAddress   string               `mapstructure:"payer_address" validate:"required" flag:"payer-address" toml:"payer_address,omitempty"`
+	PayeeAddress   string               `mapstructure:"payee_address" flag:"payee-address" toml:"payee_address,omitempty"`
 	Piece          PieceConfig          `mapstructure:"piece" toml:"piece,omitempty"`
 	Aggregation    AggregationConfig    `mapstructure:"aggregation" toml:"aggregation,omitempty"`
 	Gas            GasConfig            `mapstructure:"gas" toml:"gas,omitempty"`
@@ -123,6 +125,14 @@ func (c PDPServiceConfig) ToAppConfig() (app.PDPServiceConfig, error) {
 		return app.PDPServiceConfig{}, fmt.Errorf("invalid payer address: %s", c.PayerAddress)
 	}
 
+	payee := common.HexToAddress(c.OwnerAddress)
+	if c.PayeeAddress != "" {
+		payee, err = ParsePayeeAddress(c.PayeeAddress)
+		if err != nil {
+			return app.PDPServiceConfig{}, fmt.Errorf("invalid pdp.payee_address: %w", err)
+		}
+	}
+
 	pieceCfg, err := c.Piece.ToAppConfig()
 	if err != nil {
 		return app.PDPServiceConfig{}, fmt.Errorf("converting piece config: %w", err)
@@ -148,6 +158,7 @@ func (c PDPServiceConfig) ToAppConfig() (app.PDPServiceConfig, error) {
 		},
 		ChainID:      chainID,
 		PayerAddress: common.HexToAddress(c.PayerAddress),
+		PayeeAddress: payee,
 		Piece:        pieceCfg,
 		Aggregation:  aggregationCfg,
 		Gas:          c.Gas.ToAppConfig(),
@@ -417,3 +428,27 @@ func DefaultAggregationConfig() AggregationConfig {
 
 // ptr returns a pointer to v, for optional config fields.
 func ptr[T any](v T) *T { return &v }
+
+// ParsePayeeAddress parses a payee address strictly. The registry payee
+// cannot be changed through piri once a node registers, so a typo would send
+// payments to an address nobody controls: the address must carry the 0x
+// prefix, a mixed-case address must have a valid EIP-55 checksum, and the zero
+// address (which the registry reverts on) is refused.
+func ParsePayeeAddress(s string) (common.Address, error) {
+	if !strings.HasPrefix(s, "0x") && !strings.HasPrefix(s, "0X") {
+		return common.Address{}, fmt.Errorf("%q is not a 0x address", s)
+	}
+	mixed, err := common.NewMixedcaseAddressFromString(s)
+	if err != nil {
+		return common.Address{}, fmt.Errorf("%q is not a 0x address", s)
+	}
+	digits := s[2:]
+	if digits != strings.ToLower(digits) && digits != strings.ToUpper(digits) && !mixed.ValidChecksum() {
+		return common.Address{}, fmt.Errorf("%q has an invalid EIP-55 checksum", s)
+	}
+	addr := mixed.Address()
+	if addr == (common.Address{}) {
+		return common.Address{}, errors.New("the zero address cannot receive payments")
+	}
+	return addr, nil
+}
