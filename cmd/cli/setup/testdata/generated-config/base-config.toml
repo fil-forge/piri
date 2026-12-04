@@ -46,6 +46,7 @@ lotus_endpoint = "wss://base-lotus.example.com/rpc/v1"
 lotus_auth_token = "fixture-base-lotus-token"
 chain_id = "314159"
 payer_address = "0x7890123456789012345678901234567890123456"
+payee_address = "0x8901234567890123456789012345678901234567"
 
 [pdp.signing_service]
 did = "did:web:signer.example.com"

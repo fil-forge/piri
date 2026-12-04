@@ -82,6 +82,11 @@ func addInitFlags(cmd *cobra.Command) {
 	cmd.Flags().String("lotus-endpoint", "", "API endpoint of the Lotus node Piri will use to interact with the blockchain")
 	cmd.Flags().String("operator-email", "", "Email address of the piri operator (your email address for contact with the Forge team)")
 	cmd.Flags().String("public-url", "", "URL Piri will advertise to the Forge network")
+	cmd.Flags().String(
+		"payee-address",
+		"",
+		"Address that receives this node's storage payments (default: the wallet's address). Applies only when the node first registers",
+	)
 	cmd.Flags().Bool(
 		"require-existing-proof-set",
 		false,
@@ -161,6 +166,9 @@ type initFlags struct {
 	operatorEmail         string
 	delegatorURL          string
 	plcDirectory          string
+	// payeeAddress receives the node's payments; empty means the wallet's
+	// address. Only used when the node first registers.
+	payeeAddress string
 	// requireExistingProofSet makes init fail unless the database already
 	// holds exactly one confirmed proof set.
 	requireExistingProofSet bool
@@ -191,6 +199,7 @@ type baseConfigValues struct {
 	usdfcAddress            string
 	chainID                 string
 	payerAddress            string
+	payeeAddress            string
 	indexingServiceDID      string
 	indexingServiceURL      string
 	egressTrackerServiceDID string
@@ -234,6 +243,7 @@ type basePDPConfig struct {
 	} `toml:"contracts"`
 	ChainID      string `toml:"chain_id"`
 	PayerAddress string `toml:"payer_address"`
+	PayeeAddress string `toml:"payee_address"`
 }
 
 type baseUCANConfig struct {
@@ -299,6 +309,7 @@ func loadBaseConfig(path string) (*baseConfigValues, error) {
 		usdfcAddress:            cfg.PDP.Contracts.USDFCToken,
 		chainID:                 cfg.PDP.ChainID,
 		payerAddress:            cfg.PDP.PayerAddress,
+		payeeAddress:            cfg.PDP.PayeeAddress,
 		indexingServiceDID:      cfg.UCAN.Services.Indexer.DID,
 		indexingServiceURL:      cfg.UCAN.Services.Indexer.URL,
 		egressTrackerServiceDID: cfg.UCAN.Services.EgressTracker.DID,
@@ -550,6 +561,22 @@ func parseAndValidateFlags(cmd *cobra.Command) (*initFlags, error) {
 		}
 	}
 
+	payeeAddress, err := cmd.Flags().GetString("payee-address")
+	if err != nil {
+		return nil, fmt.Errorf("error reading --payee-address: %w", err)
+	}
+	if payeeAddress != "" {
+		if _, err := config.ParsePayeeAddress(payeeAddress); err != nil {
+			return nil, fmt.Errorf("invalid --payee-address: %w", err)
+		}
+	} else if baseValues.payeeAddress != "" {
+		// The flag takes precedence over a payee from --base-config.
+		payeeAddress = baseValues.payeeAddress
+		if _, err := config.ParsePayeeAddress(payeeAddress); err != nil {
+			return nil, fmt.Errorf("invalid pdp.payee_address in --base-config: %w", err)
+		}
+	}
+
 	requireExistingProofSet, err := cmd.Flags().GetBool("require-existing-proof-set")
 	if err != nil {
 		return nil, fmt.Errorf("error reading --require-existing-proof-set: %w", err)
@@ -666,6 +693,7 @@ func parseAndValidateFlags(cmd *cobra.Command) (*initFlags, error) {
 		walletPath:              walletPath,
 		lotusEndpoint:           lotusEndpoint,
 		lotusAuthToken:          lotusAuthToken,
+		payeeAddress:            payeeAddress,
 		operatorEmail:           operatorEmail,
 		delegatorURL:            delegatorURL,
 		plcDirectory:            plcDirectory,
@@ -700,27 +728,8 @@ func createNode(ctx context.Context, flags *initFlags) (*fx.App, *service.PDPSer
 			Port:      flags.port,
 			PublicURL: *flags.publicURL,
 		},
-		Storage: lo.Must(repoConfig.ToAppConfig()),
-		PDPService: lo.Must(config.PDPServiceConfig{
-			OwnerAddress:   walletKey.Address.String(),
-			LotusEndpoint:  flags.lotusEndpoint,
-			LotusAuthToken: flags.lotusAuthToken,
-			SigningService: config.SigningServiceConfig{
-				DID: flags.baseConfig.signingServiceDID,
-				URL: flags.baseConfig.signingServiceURL,
-			},
-			Contracts: config.ContractAddresses{
-				Verifier:         flags.baseConfig.verifierAddress,
-				ProviderRegistry: flags.baseConfig.providerRegistryAddress,
-				Service:          flags.baseConfig.serviceAddress,
-				ServiceView:      flags.baseConfig.serviceViewAddress,
-				Payments:         flags.baseConfig.paymentsAddress,
-				USDFCToken:       flags.baseConfig.usdfcAddress,
-			},
-			ChainID:      flags.baseConfig.chainID,
-			PayerAddress: flags.baseConfig.payerAddress,
-			Aggregation:  config.DefaultAggregationConfig(),
-		}.ToAppConfig()),
+		Storage:    lo.Must(repoConfig.ToAppConfig()),
+		PDPService: lo.Must(initPDPServiceConfig(flags, walletKey.Address).ToAppConfig()),
 		Replicator: appcfg.DefaultReplicatorConfig(),
 	}
 
@@ -782,7 +791,9 @@ func walletKeyFromWalletFile(walletPath string) (*wallet.Key, error) {
 	return wallet.NewKey(keystore.KeyInfo{PrivateKey: ki.PrivateKey})
 }
 
-func registerWithContract(ctx context.Context, cmd *cobra.Command, id ucan.Issuer, pdpSvc *service.PDPService) (uint64, error) {
+// payee is the explicitly configured payee (empty when none was given); it
+// only reaches the chain when the node is not yet registered.
+func registerWithContract(ctx context.Context, cmd *cobra.Command, id ucan.Issuer, pdpSvc *service.PDPService, payee string) (uint64, error) {
 	// check if the provider is already registered with the contract
 	status, err := pdpSvc.GetProviderStatus(ctx)
 	if err != nil {
@@ -790,6 +801,7 @@ func registerWithContract(ctx context.Context, cmd *cobra.Command, id ucan.Issue
 	}
 	// already registered, return the provider id
 	if status.IsRegistered {
+		warnPayeeMismatch(cmd, payee, status.Payee)
 		return status.ID, nil
 	}
 	// else we need to register
@@ -801,9 +813,8 @@ func registerWithContract(ctx context.Context, cmd *cobra.Command, id ucan.Issue
 	}
 
 	cmd.PrintErrln("⏳ Waiting for registration to be confirmed on-chain...")
-	// contract.FSRegister fires the registerProvider tx without local tracking,
-	// so we confirm by polling on-chain status until the provider appears in the
-	// registry.
+	// The registerProvider tx is not tracked locally, so we confirm by polling
+	// on-chain status until the provider appears in the registry.
 	ticker := time.NewTicker(10 * time.Second)
 	defer ticker.Stop()
 	for {
@@ -822,6 +833,17 @@ func registerWithContract(ctx context.Context, cmd *cobra.Command, id ucan.Issue
 		case <-ticker.C:
 		}
 	}
+}
+
+// warnPayeeMismatch tells the operator when an already-registered node was
+// given a payee the registry does not hold: registration is skipped, so the
+// configured payee changes nothing on chain.
+func warnPayeeMismatch(cmd *cobra.Command, configured string, registered common.Address) {
+	if configured == "" || common.HexToAddress(configured) == registered {
+		return
+	}
+	cmd.PrintErrf("⚠️  This node is already registered with payee %s. The configured payee %s applies only at first registration, so payments still go to %s.\n",
+		registered, configured, registered)
 }
 
 // proofSetService is the part of the PDP service init uses to find, adopt or
@@ -1074,6 +1096,33 @@ func encodeProofChain(wire []byte) (string, error) {
 	return base64.StdEncoding.EncodeToString(wire), nil
 }
 
+// initPDPServiceConfig is the PDP section init both runs the node with
+// (createNode) and writes to the config (generateConfig), so the payee
+// registered on chain is the one the written config names.
+func initPDPServiceConfig(flags *initFlags, owner common.Address) config.PDPServiceConfig {
+	return config.PDPServiceConfig{
+		OwnerAddress:   owner.String(),
+		LotusEndpoint:  flags.lotusEndpoint,
+		LotusAuthToken: flags.lotusAuthToken,
+		SigningService: config.SigningServiceConfig{
+			DID: flags.baseConfig.signingServiceDID,
+			URL: flags.baseConfig.signingServiceURL,
+		},
+		Contracts: config.ContractAddresses{
+			Verifier:         flags.baseConfig.verifierAddress,
+			ProviderRegistry: flags.baseConfig.providerRegistryAddress,
+			Service:          flags.baseConfig.serviceAddress,
+			ServiceView:      flags.baseConfig.serviceViewAddress,
+			Payments:         flags.baseConfig.paymentsAddress,
+			USDFCToken:       flags.baseConfig.usdfcAddress,
+		},
+		ChainID:      flags.baseConfig.chainID,
+		PayerAddress: flags.baseConfig.payerAddress,
+		PayeeAddress: flags.payeeAddress,
+		Aggregation:  config.DefaultAggregationConfig(),
+	}
+}
+
 // generateConfig generates the final configuration for the user
 func generateConfig(cfg *appcfg.AppConfig, flags *initFlags, ownerAddress common.Address, proofSetID uint64, indexerProof string, egressTrackerProof string) (config.FullServerConfig, error) {
 	// Derive egress tracker receipts endpoint from URL if available
@@ -1113,26 +1162,7 @@ func generateConfig(cfg *appcfg.AppConfig, flags *initFlags, ownerAddress common
 			Host:      cfg.Server.Host,
 			PublicURL: flags.publicURL.String(),
 		},
-		PDPService: config.PDPServiceConfig{
-			OwnerAddress:   ownerAddress.String(),
-			LotusEndpoint:  flags.lotusEndpoint,
-			LotusAuthToken: flags.lotusAuthToken,
-			SigningService: config.SigningServiceConfig{
-				DID: flags.baseConfig.signingServiceDID,
-				URL: flags.baseConfig.signingServiceURL,
-			},
-			Contracts: config.ContractAddresses{
-				Verifier:         flags.baseConfig.verifierAddress,
-				ProviderRegistry: flags.baseConfig.providerRegistryAddress,
-				Service:          flags.baseConfig.serviceAddress,
-				ServiceView:      flags.baseConfig.serviceViewAddress,
-				Payments:         flags.baseConfig.paymentsAddress,
-				USDFCToken:       flags.baseConfig.usdfcAddress,
-			},
-			ChainID:      flags.baseConfig.chainID,
-			PayerAddress: flags.baseConfig.payerAddress,
-			Aggregation:  config.DefaultAggregationConfig(),
-		},
+		PDPService: initPDPServiceConfig(flags, ownerAddress),
 		UCANService: config.UCANServiceConfig{
 			InsecureDIDResolution: flags.insecureDIDResolution,
 			Services: config.ServicesConfig{
@@ -1201,7 +1231,7 @@ func doInit(cmd *cobra.Command, _ []string) error {
 	cmd.PrintErrf("✅ Node created with DID: %s\n", cfg.Identity.Issuer.DID().String())
 	cmd.PrintErrln()
 
-	// Step 3: Register with the smart contract (Curio's contract.FSRegister)
+	// Step 3: Register with the smart contract
 	cmd.PrintErrln("[3/6] Registering provider with contract...")
 	// A guarded run checks for the proof set before sending any transaction,
 	// so one against the wrong database or wallet changes nothing on chain.
@@ -1211,7 +1241,7 @@ func doInit(cmd *cobra.Command, _ []string) error {
 		}
 		cmd.PrintErrln("✅ Found this node's proof set (--require-existing-proof-set)")
 	}
-	providerID, err := registerWithContract(ctx, cmd, cfg.Identity.Issuer, pdpSvc)
+	providerID, err := registerWithContract(ctx, cmd, cfg.Identity.Issuer, pdpSvc, flags.payeeAddress)
 	if err != nil {
 		return err
 	}

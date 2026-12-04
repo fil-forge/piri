@@ -39,6 +39,10 @@ type PDPServiceConfig struct {
 	ChainID *big.Int
 	// PayerAddress is the Storacha Owned address that pays SPs
 	PayerAddress common.Address
+	// PayeeAddress receives this node's Filecoin Pay rail payments. It is
+	// written to the provider registry when the node first registers, and
+	// defaults to OwnerAddress.
+	PayeeAddress common.Address
 	// Piece bounds the size of a single piece this node will accept
 	Piece PieceConfig
 	// Aggregation contains aggregation manager configuration
