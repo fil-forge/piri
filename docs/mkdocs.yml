@@ -83,6 +83,7 @@ nav:
       - telemetry: configuration/telemetry.md
   - Operations:
       - Inspect Proof Set: operations/inspect-proof-set.md
+      - Move the Worker to a New Key: operations/rotate-worker.md
       - Best Practices: operations/best-practices.md
       - Upgrading: operations/upgrading.md
   - Concepts:
@@ -102,6 +103,8 @@ nav:
           - cli/wallet/index.md
           - list: cli/wallet/list.md
           - import: cli/wallet/import.md
+          - rotate-worker: cli/wallet/rotate-worker.md
+          - remove: cli/wallet/remove.md
       - identity:
           - cli/identity/index.md
           - generate: cli/identity/generate.md

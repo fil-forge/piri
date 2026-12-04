@@ -118,6 +118,12 @@ variable "operator_email" {
   type        = string
 }
 
+variable "payee_address" {
+  description = "Payee wallet address passed to piri init as --payee-address. Leave empty while the wallet in wallet_hex_content is both worker and payee; after 'piri wallet rotate-worker', set it to the old wallet, which stays payee"
+  type        = string
+  default     = ""
+}
+
 variable "use_letsencrypt_staging" {
   description = "Use Let's Encrypt staging environment (for testing, no rate limits)"
   type        = bool
