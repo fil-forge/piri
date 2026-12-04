@@ -15,7 +15,10 @@ type ProofSetStatus struct {
 	TxHash   common.Hash
 	TxStatus string
 	Created  bool
-	ID       uint64
+	// Failed is true when the creation transaction failed or reverted, so it
+	// will never create a proof set.
+	Failed bool
+	ID     uint64
 	// Service is the PDP service label the creation is recorded under.
 	Service string
 }
