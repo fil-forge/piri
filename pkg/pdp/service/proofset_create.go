@@ -26,51 +26,15 @@ func (p *PDPService) CreateProofSet(ctx context.Context) (res common.Hash, retEr
 		}
 	}()
 
-	// Check if the provider is registered
-	if err := p.RequireProviderRegistered(ctx); err != nil {
-		return common.Hash{}, err
-	}
-
 	nonceBytes := make([]byte, 32)
 	if _, err := rand.Read(nonceBytes); err != nil {
 		return common.Hash{}, fmt.Errorf("failed to generate nonce: %w", err)
 	}
 	nonce := new(big.Int).SetBytes(nonceBytes)
 
-	var metadataEntries []eip712.MetadataEntry
-	// request a signature for creating the dataset from the signing service
-	signature, err := p.signingService.SignCreateDataSet(ctx,
-		p.id,
-		nonce,
-		p.address, // Use the nodes address as the address receiving payment for storage
-		metadataEntries,
-		nil, // proofs: signing service obtains its own access/grant
-	)
+	data, err := p.createDataSetCall(ctx, nonce)
 	if err != nil {
-		return common.Hash{}, fmt.Errorf("failed to sign CreateDataSet: %w", err)
-	}
-
-	// Encode the extraData with payer, metadata, and signature
-	extraDataBytes, err := p.edc.EncodeCreateDataSetExtraData(
-		p.cfg.PayerAddress,
-		nonce,
-		metadataEntries,
-		signature,
-	)
-	if err != nil {
-		return common.Hash{}, fmt.Errorf("failed to encode extraData: %w", err)
-	}
-
-	// Obtain the ABI of the PDPVerifier contract
-	abiData, err := p.verifierContract.GetABI()
-	if err != nil {
-		return common.Hash{}, fmt.Errorf("failed to get contract ABI: %w", err)
-	}
-
-	// Pack the method call data with listener address and extraData
-	data, err := abiData.Pack("createDataSet", p.cfg.Contracts.Service, extraDataBytes)
-	if err != nil {
-		return common.Hash{}, fmt.Errorf("failed to pack create proof set: %w", err)
+		return common.Hash{}, err
 	}
 
 	// Prepare the transaction (nonce will be set to 0, SenderETH will assign it)
@@ -122,4 +86,58 @@ func (p *PDPService) CreateProofSet(ctx context.Context) (res common.Hash, retEr
 	}
 
 	return txHash, nil
+}
+
+// createDataSetCall packs createDataSet with the payer's CreateDataSet
+// signature as extraData. FWSS takes the data set's payee from the registry
+// and checks the signature against it, so the signature names the registry
+// payee, which may differ from this node's address.
+func (p *PDPService) createDataSetCall(ctx context.Context, nonce *big.Int) ([]byte, error) {
+	status, err := p.GetProviderStatus(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("failed to check registration status: %w", err)
+	}
+	if !status.IsRegistered {
+		return nil, fmt.Errorf("provider is not registered (status: %s)", status.RegistrationStatus)
+	}
+	if status.Payee == (common.Address{}) {
+		return nil, fmt.Errorf("provider registry reports no payee for %s", p.address)
+	}
+
+	var metadataEntries []eip712.MetadataEntry
+	// request a signature for creating the dataset from the signing service
+	signature, err := p.signingService.SignCreateDataSet(ctx,
+		p.id,
+		nonce,
+		status.Payee,
+		metadataEntries,
+		nil, // proofs: signing service obtains its own access/grant
+	)
+	if err != nil {
+		return nil, fmt.Errorf("failed to sign CreateDataSet: %w", err)
+	}
+
+	// Encode the extraData with payer, metadata, and signature
+	extraDataBytes, err := p.edc.EncodeCreateDataSetExtraData(
+		p.cfg.PayerAddress,
+		nonce,
+		metadataEntries,
+		signature,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("failed to encode extraData: %w", err)
+	}
+
+	// Obtain the ABI of the PDPVerifier contract
+	abiData, err := p.verifierContract.GetABI()
+	if err != nil {
+		return nil, fmt.Errorf("failed to get contract ABI: %w", err)
+	}
+
+	// Pack the method call data with listener address and extraData
+	data, err := abiData.Pack("createDataSet", p.cfg.Contracts.Service, extraDataBytes)
+	if err != nil {
+		return nil, fmt.Errorf("failed to pack create proof set: %w", err)
+	}
+	return data, nil
 }
