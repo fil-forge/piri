@@ -39,7 +39,8 @@ func NewS3PieceReader(store blobstore.Blobstore, resolver blobResolver) *S3Piece
 	return &S3PieceReader{store: store, resolver: resolver}
 }
 
-func (s *S3PieceReader) GetSharedPieceReader(ctx context.Context, pieceCid cid.Cid, retrieval bool) (storiface.Reader, uint64, error) {
+// ReadForProof opens a piece for pdpv0's prove and save-cache tasks.
+func (s *S3PieceReader) ReadForProof(ctx context.Context, pieceCid cid.Cid) (storiface.Reader, uint64, error) {
 	// NOTE(e2e): pdpv0 may pass a v2 (sized) commP CID; if ResolveToBlob misses,
 	// a v2->v1 conversion retry may be needed. Validate against a real dataset.
 	blob, ok, err := s.resolver.ResolveToBlob(ctx, pieceCid.Hash())
