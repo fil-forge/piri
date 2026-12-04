@@ -8,6 +8,7 @@ import (
 	"os"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -15,6 +16,7 @@ import (
 	"github.com/minio/minio-go/v7"
 	"github.com/minio/minio-go/v7/pkg/credentials"
 	"github.com/stretchr/testify/require"
+	tcminio "github.com/testcontainers/testcontainers-go/modules/minio"
 
 	"github.com/fil-forge/piri/pkg/internal/testutil"
 	"github.com/fil-forge/piri/pkg/store/objectstore"
@@ -35,7 +37,7 @@ func TestBucketCreation(t *testing.T) {
 		require.NotNil(t, store1)
 
 		// Create second store (uses existing bucket)
-		store2, err := New(minioEndpoint, bucketName, minio.Options{
+		store2, err := New(minioEndpoint(t), bucketName, minio.Options{
 			Creds:  credentials.NewStaticV4("minioadmin", "minioadmin", ""),
 			Secure: false,
 		})
@@ -44,9 +46,32 @@ func TestBucketCreation(t *testing.T) {
 	})
 }
 
+// The MinIO container starts on first use, so tests that need no server,
+// such as those against fakeS3, run without Docker.
 var (
-	minioEndpoint string
+	containerOnce sync.Once
+	container     *tcminio.MinioContainer
+	endpoint      string
+	containerErr  error
 )
+
+// minioEndpoint returns the address of the shared MinIO container, starting
+// it on the first call.
+func minioEndpoint(tb testing.TB) string {
+	tb.Helper()
+	containerOnce.Do(func() {
+		ctx := context.Background()
+		container, containerErr = testutil.RunMinioContainer(ctx)
+		if containerErr != nil {
+			return
+		}
+		endpoint, containerErr = container.ConnectionString(ctx)
+	})
+	if containerErr != nil {
+		tb.Fatalf("starting MinIO container: %v", containerErr)
+	}
+	return endpoint
+}
 
 func TestMain(m *testing.M) {
 	if os.Getenv("CI") != "" && runtime.GOOS == "darwin" {
@@ -54,29 +79,20 @@ func TestMain(m *testing.M) {
 		os.Exit(0)
 	}
 	logging.SetDebugLogging()
-	ctx := context.Background()
-
-	container, err := testutil.RunMinioContainer(ctx)
-	if err != nil {
-		panic(fmt.Sprintf("Failed to start MinIO container: %v", err))
-	}
-
-	minioEndpoint, err = container.ConnectionString(ctx)
-	if err != nil {
-		panic(fmt.Sprintf("Failed to get container endpoint: %v", err))
-	}
 
 	code := m.Run()
 
-	if err := container.Terminate(ctx); err != nil {
-		panic(fmt.Sprintf("Failed to terminate container: %v", err))
+	if container != nil {
+		if err := container.Terminate(context.Background()); err != nil {
+			panic(fmt.Sprintf("Failed to terminate container: %v", err))
+		}
 	}
 
 	os.Exit(code)
 }
 
 func createTestStore(t *testing.T, bucketName string) *Store {
-	store, err := New(minioEndpoint, bucketName, minio.Options{
+	store, err := New(minioEndpoint(t), bucketName, minio.Options{
 		Creds:  credentials.NewStaticV4("minioadmin", "minioadmin", ""),
 		Secure: false,
 	})
@@ -131,6 +147,26 @@ func uniqueBucketName(testName string) string {
 	return bucketName
 }
 
+// An object over 16 MiB goes up in parts from a body that cannot be seeked,
+// as an upload's request body cannot, and must come back byte for byte.
+func TestPutMultipartRoundTrip(t *testing.T) {
+	ctx := t.Context()
+	store := createTestStore(t, uniqueBucketName(t.Name()))
+	data := make([]byte, 17<<20)
+	for i := range data {
+		data[i] = byte(i * 7)
+	}
+
+	require.NoError(t, store.Put(ctx, "large", uint64(len(data)), io.LimitReader(bytes.NewReader(data), int64(len(data)))))
+	obj, err := store.Get(ctx, "large")
+	require.NoError(t, err)
+	defer obj.Body().Close()
+	got, err := io.ReadAll(obj.Body())
+	require.NoError(t, err)
+
+	require.True(t, bytes.Equal(data, got), "the object read back differs from the one written")
+}
+
 func TestMove(t *testing.T) {
 	ctx := t.Context()
 	store := createTestStore(t, uniqueBucketName(t.Name()))
@@ -173,7 +209,7 @@ func TestKeyPrefix(t *testing.T) {
 	ctx := t.Context()
 	bucketName := uniqueBucketName(t.Name())
 	bucket := createTestStore(t, bucketName)
-	store, err := New(minioEndpoint, bucketName, minio.Options{
+	store, err := New(minioEndpoint(t), bucketName, minio.Options{
 		Creds:  credentials.NewStaticV4("minioadmin", "minioadmin", ""),
 		Secure: false,
 	}, WithKeyPrefix("piri-0/pdp/"))
