@@ -233,6 +233,10 @@ Distributed tracing provides end-to-end visibility into operations:
 | <nobr>`access.grant`</nobr>    | Issuing a delegation in response to `access/grant` |
 | <nobr>`blob.allocate`</nobr>   | Allocating space for a blob                     |
 | <nobr>`blob.accept`</nobr>     | Accepting an uploaded blob                      |
+| <nobr>`blob.accept.transaction`</nobr> | The database transaction of an accept, with the steps below as its children. Time in the span beyond its children is mostly waiting for a database connection, the commit, and the work that runs once it commits, including the synchronous `claim.cache` call to the indexing service, plus a few untraced single-row reads. A refusal of the accept, such as an allocation that isn't found, marks the span failed, as it does `blob.accept`. A transaction retried after a serialization failure repeats the step spans under the one transaction span |
+| <nobr>`blob.accept.lock_pending`</nobr> (only for an accept without a digest), <nobr>`blob.accept.lock_blob`</nobr>, <nobr>`blob.accept.lock_allocation`</nobr> | Taking the advisory locks an accept holds until it commits. A long span means another operation on the same blob or allocation holds the lock |
+| <nobr>`blob.accept.check_piece`</nobr> | Checking the blob's bytes are held, which reads the blob store |
+| <nobr>`blob.accept.put_acceptance`</nobr>, <nobr>`blob.accept.make_current`</nobr> (only when the accept names its allocation), <nobr>`blob.accept.put_claim`</nobr>, <nobr>`blob.accept.publish_claim`</nobr> | The writes of an accept's transaction. `publish_claim` queues the advertisement only; the indexing service is told after the commit, inside the transaction span. `commp.enqueue` is traced as well |
 | <nobr>`blob.reject`</nobr>     | Rejecting an allocation                         |
 | <nobr>`blob.release`</nobr>    | Releasing a previously accepted blob            |
 | <nobr>`AddRoots`</nobr>        | Adding roots to a PDP proof set                 |
