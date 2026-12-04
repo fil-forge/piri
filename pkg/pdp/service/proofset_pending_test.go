@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	piritestutil "github.com/fil-forge/piri/pkg/internal/testutil"
+	"github.com/fil-forge/piri/pkg/pdp/types"
 )
 
 // PendingProofSetCreates returns this service's creations whose transaction
@@ -15,8 +16,8 @@ import (
 func TestPendingProofSetCreates(t *testing.T) {
 	db := piritestutil.NewHarmonyDB(t)
 	ctx := t.Context()
-	svc := &PDPService{db: db, name: "storacha"}
-	_, err := db.Exec(ctx, `INSERT INTO pdp_services (id, pubkey, service_label) VALUES (1, $1, 'storacha'), (2, $2, 'other')`, []byte{1}, []byte{2})
+	svc := &PDPService{db: db, name: types.ServiceLabel}
+	_, err := db.Exec(ctx, `INSERT INTO pdp_services (id, pubkey, service_label) VALUES (1, $1, $2), (2, $3, 'other')`, []byte{1}, types.ServiceLabel, []byte{2})
 	require.NoError(t, err)
 
 	hash := func(b byte) common.Hash {
@@ -40,10 +41,10 @@ func TestPendingProofSetCreates(t *testing.T) {
 		require.NoError(t, err)
 	}
 	yes, no := true, false
-	insert(unconfirmed, "storacha", nil, false)
-	insert(confirmedNotCreated, "storacha", &yes, false)
-	insert(failed, "storacha", &no, false)
-	insert(created, "storacha", &yes, true)
+	insert(unconfirmed, types.ServiceLabel, nil, false)
+	insert(confirmedNotCreated, types.ServiceLabel, &yes, false)
+	insert(failed, types.ServiceLabel, &no, false)
+	insert(created, types.ServiceLabel, &yes, true)
 	insert(otherService, "other", nil, false)
 
 	pending, err := svc.PendingProofSetCreates(ctx)
