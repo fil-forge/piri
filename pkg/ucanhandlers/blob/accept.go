@@ -252,7 +252,8 @@ func Accept(ctx context.Context, deps AcceptDeps, req *AcceptRequest) (resp *Acc
 	// The transaction holds one pool connection from its first statement to
 	// its commit, so the spans below say where that time goes. What the
 	// transaction span holds beyond its children is waiting for a pool
-	// connection and the commit.
+	// connection, the commit and the work that runs once it commits, which
+	// includes caching the claim with the indexing service (claim.cache).
 	err = traced(ctx, "blob.accept.transaction", func(ctx context.Context) error {
 		return deps.Tx.Run(ctx, func(ctx context.Context) error {
 			if err := lockAcceptedAllocation(ctx, deps, req); err != nil {
