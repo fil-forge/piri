@@ -20,6 +20,9 @@ var Module = fx.Module("wallet",
 	fx.Invoke(InitializeWallet),
 )
 
+// InitializeWallet refuses to start the node unless the wallet holds the key
+// for pdp.owner_address, the address PDPService sends from. The curiopdp
+// module checks that Curio's eth_keys agrees with it.
 func InitializeWallet(lc fx.Lifecycle, cfg app.PDPServiceConfig, wlt *LocalWallet) {
 	addr := cfg.OwnerAddress
 	lc.Append(fx.Hook{
@@ -27,7 +30,7 @@ func InitializeWallet(lc fx.Lifecycle, cfg app.PDPServiceConfig, wlt *LocalWalle
 			if has, err := wlt.Has(ctx, addr); err != nil {
 				return fmt.Errorf("failed to read wallet for address %s: %w", addr, err)
 			} else if !has {
-				return fmt.Errorf("wallet for address %s not found, please import with 'piri wallet import ...'", addr)
+				return fmt.Errorf("pdp.owner_address %s has no key in the piri wallet; import it with 'piri wallet import'", addr)
 			}
 			return nil
 		},
