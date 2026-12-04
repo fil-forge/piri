@@ -3,7 +3,9 @@ package curiopdp
 import (
 	"context"
 	"fmt"
+	"strings"
 
+	"github.com/ethereum/go-ethereum/common"
 	logging "github.com/ipfs/go-log/v2"
 	"go.uber.org/fx"
 
@@ -20,6 +22,24 @@ var log = logging.Logger("curiopdp")
 // label must exist before CreateProofSet / piece upload.
 const pdpServiceLabel = "storacha"
 
+// RotationTarget names the key a worker rotation is moving to. piri wallet
+// rotate-worker supplies it so the node can start while eth_keys already holds
+// the new key and pdp.owner_address still names the previous one, which is the
+// state an interrupted rotation leaves behind.
+type RotationTarget struct {
+	Address common.Address
+}
+
+type provisionParams struct {
+	fx.In
+
+	Lifecycle fx.Lifecycle
+	DB        *harmonydb.DB
+	Wallet    *wallet.LocalWallet
+	Config    appconfig.PDPServiceConfig
+	Rotation  *RotationTarget `optional:"true"`
+}
+
 // provisionPDPState seeds the Curio harmonydb rows that Curio's PDP code expects
 // to already exist but Piri's flow doesn't otherwise populate:
 //
@@ -33,8 +53,15 @@ const pdpServiceLabel = "storacha"
 // (imported before fxApp.Start during `piri init`, or already persisted in the
 // serve path) and before any task/init step needs it. Idempotent. Mirrors
 // Curio's own provisioning in web/api/webrpc/pdp.go.
-func provisionPDPState(lc fx.Lifecycle, db *harmonydb.DB, wlt *wallet.LocalWallet, cfg appconfig.PDPServiceConfig) {
-	owner := cfg.OwnerAddress
+//
+// It also refuses to start when pdp.owner_address, the wallet and eth_keys
+// disagree (see checkPDPKey), instead of running with a stale key.
+func provisionPDPState(p provisionParams) {
+	lc, db, wlt, owner := p.Lifecycle, p.DB, p.Wallet, p.Config.OwnerAddress
+	var rotatingTo *common.Address
+	if p.Rotation != nil {
+		rotatingTo = &p.Rotation.Address
+	}
 	lc.Append(fx.Hook{
 		OnStart: func(ctx context.Context) error {
 			keys, err := wlt.List(ctx)
@@ -48,16 +75,17 @@ func provisionPDPState(lc fx.Lifecycle, db *harmonydb.DB, wlt *wallet.LocalWalle
 					break
 				}
 			}
-			if ownerKey == nil {
-				return fmt.Errorf("owner key %s not found in wallet; cannot provision PDP state", owner.Hex())
-			}
 
 			// eth_keys (role='pdp')
-			var hasKey bool
-			if err := db.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM eth_keys WHERE role = 'pdp')`).Scan(&hasKey); err != nil {
-				return fmt.Errorf("checking for existing pdp eth_keys: %w", err)
+			var stored []string
+			if err := db.Select(ctx, &stored, `SELECT address FROM eth_keys WHERE role = 'pdp' ORDER BY address`); err != nil {
+				return fmt.Errorf("reading pdp eth_keys: %w", err)
 			}
-			if !hasKey {
+			insert, err := checkPDPKey(owner, ownerKey != nil, stored, rotatingTo)
+			if err != nil {
+				return err
+			}
+			if insert {
 				if _, err := db.Exec(ctx,
 					`INSERT INTO eth_keys (address, private_key, role) VALUES ($1, $2, 'pdp')`,
 					owner.Hex(), ownerKey.PrivateKey,
@@ -87,4 +115,36 @@ func provisionPDPState(lc fx.Lifecycle, db *harmonydb.DB, wlt *wallet.LocalWalle
 			return nil
 		},
 	})
+}
+
+// checkPDPKey decides whether the node may start with the keys it has. owner is
+// pdp.owner_address, inKeystore reports whether piri's wallet holds its key,
+// and stored lists the eth_keys role='pdp' addresses. It returns insert=true
+// when eth_keys is empty and the owner key should be copied into it.
+//
+// Curio's tasks send from the eth_keys pdp key and PDPService sends from
+// pdp.owner_address, so the node starts only when the two agree. The one
+// exception is rotatingTo, the new key of a worker rotation that is being
+// finished.
+func checkPDPKey(owner common.Address, inKeystore bool, stored []string, rotatingTo *common.Address) (insert bool, err error) {
+	if !inKeystore {
+		return false, fmt.Errorf("pdp.owner_address %s has no key in the piri wallet; import it with 'piri wallet import', or, if 'piri wallet rotate-worker' was interrupted, run it again", owner.Hex())
+	}
+	switch len(stored) {
+	case 0:
+		return true, nil
+	case 1:
+	default:
+		return false, fmt.Errorf("eth_keys holds %d pdp keys (%s); Curio's tasks would send from any of them. Keep only pdp.owner_address %s",
+			len(stored), strings.Join(stored, ", "), owner.Hex())
+	}
+	key := common.HexToAddress(stored[0])
+	if key == owner {
+		return false, nil
+	}
+	if rotatingTo != nil && key == *rotatingTo {
+		return false, nil
+	}
+	return false, fmt.Errorf("eth_keys holds pdp key %s but pdp.owner_address is %s, so Curio's tasks and piri would send from different keys; if 'piri wallet rotate-worker' was interrupted, run it again to finish. If the rotation finished and 'piri init' regenerated this config, give init the wallet file of %s with --wallet-file and the old wallet with --payee-address. Otherwise set pdp.owner_address to %s",
+		key.Hex(), owner.Hex(), key.Hex(), key.Hex())
 }

@@ -91,6 +91,8 @@ Piri emits OpenTelemetry metrics and traces for detailed observability.
 | `piri_chain_rpc_calls` | Calls to the chain RPC endpoint by outcome: `unauthorized` and `rate_limited` name the endpoint's refusals |
 | `piri_pdp_proofset_next_challenge_epoch` | The challenge epoch Curio scheduled for each proof set |
 | `piri_pdp_proofsets_unrecoverable` | Proof sets Curio has stopped proving |
+| `piri_pdp_proofsets_deferred` | Proof sets whose proving Curio has put off for about a day after a failed message |
+| `piri_pdp_worker_balance_fil` | FIL left to pay the gas of the node's proving messages |
 | `piri_pdp_proofset_last_proven_epoch` | When PDPVerifier last accepted a proof for each proof set |
 | `piri_pdp_proofset_deletion_drain_queued_timestamp_seconds` | When each proof set was queued to drain scheduled piece removals, which must finish before its next proving period |
 | `piri_pdp_proofset_untracked_add_pieces_confirmed_epoch` | When each proof set's oldest piece addition that Curio has not recorded was confirmed on chain |
@@ -133,6 +135,8 @@ one that confirms a proof landed.
 | `piri_pdp_proofset_challenge_window_epochs` | epochs | `proof_set` | Length of the proof set's challenge window |
 | `piri_pdp_proofset_proving_period_epochs` | epochs | `proof_set` | Length of the proof set's proving period |
 | `piri_pdp_proofsets_unrecoverable` | count | | Number of the node's proof sets Curio has stopped proving after an unrecoverable failure |
+| `piri_pdp_proofsets_deferred` | count | | Number of the node's proof sets whose proving Curio has deferred after a failed `nextProvingPeriod` or init message (`pdp_data_sets.proving_retry_epoch` set). Curio retries about a day later and clears it when a proving period is scheduled, so a deferred set misses the proving periods in between. A message sent from a key the registry no longer names as worker fails this way |
+| `piri_pdp_worker_balance_fil` | FIL | `address` | Balance of the worker, the eth_keys pdp key that pays the gas of every PDP message. After a worker rotation this is the new key, not the payee. Absent when the read fails |
 | `piri_pdp_proofset_last_proven_epoch` | epoch | `proof_set` | The epoch at which PDPVerifier last accepted a proof for the proof set (`getDataSetLastProvenEpoch`), read from the chain on each collection, so it is what landed rather than what Curio sent. It advances once per proving period while proving works. Before a set's first proof it holds the epoch the set was created, so judge it only for sets with a scheduled challenge. Absent when the chain read fails |
 | `piri_pdp_proofset_deletion_drain_queued_timestamp_seconds` | unix seconds | `proof_set` | When the proof set was queued to drain its scheduled piece removals with `processPieceDeletions` (`pdpv0_deletion_drain.created_at`). PDPVerifier 3.5.0 rejects `nextProvingPeriod` while removals are queued, so a drain still queued after a proving period means proving is blocked on it. Absent when no drain is queued |
 | `piri_pdp_proofset_untracked_add_pieces_confirmed_epoch` | epoch | `proof_set` | The epoch at which the proof set's oldest `addPieces` transaction that succeeded on chain, but whose pieces Curio has not recorded from its receipt, was confirmed (`pdp_data_set_piece_adds` with `add_message_ok` true and `pieces_added` false). Curio records an add on the next chain head, so a value more than a few epochs behind the head means it cannot read the receipt, for example after a contract upgrade adds an event its parser does not know. A new proof set is not scheduled for proving until its first add is recorded, so none of the schedule-based alerts see this. Absent when there is none |
@@ -205,6 +209,16 @@ time() - max by (node) (piri_chain_head_timestamp_seconds{job="forge/piri"}) > 3
 # to alert only when a new one appears, use
 # `increase(piri_pdp_proofsets_unrecoverable{job="forge/piri"}[1h]) > 0`.
 piri_pdp_proofsets_unrecoverable{job="forge/piri"} > 0
+
+# Proving deferred: Curio has put off proving a proof set for about a day after
+# a failed nextProvingPeriod or init message. Check the logs for the failed
+# message, and check that the worker is the registry's worker and can pay gas.
+piri_pdp_proofsets_deferred{job="forge/piri"} > 0
+
+# Worker running out of gas: the worker pays for every proving message, and a
+# worker that cannot pay misses proving deadlines. Pick a threshold that covers
+# several days of your node's proving.
+piri_pdp_worker_balance_fil{job="forge/piri"} < 1
 
 # Proving is failing: a proof set with a scheduled challenge has not had a
 # proof accepted on chain for longer than a proving period plus its challenge
@@ -459,6 +473,8 @@ Recommended alerts:
 | Chain RPC WebSocket dropped more than 5 times in an hour (`piri_chain_rpc_subscriptions_closed`) | Warning | Check the endpoint's status and whether every node is affected |
 | Proving period not advanced (`piri_pdp_proofset_next_challenge_epoch`) | Critical | Check the chain head and that PDP tasks are running |
 | Proof set unrecoverable (`piri_pdp_proofsets_unrecoverable`) | Warning | Check logs for why Curio gave up on the proof set |
+| Proof set proving deferred (`piri_pdp_proofsets_deferred`) | Critical | Check logs for the failed message, and that the worker is the registry worker and holds FIL |
+| Worker balance low (`piri_pdp_worker_balance_fil`) | Warning | Fund the worker address |
 | Proof set not proven on chain for over a proving period (`piri_pdp_proofset_last_proven_epoch`) | Critical | Check logs for the `PDPv0_Prove` and `PDPv0_ProvPeriod` tasks, and the proof set with `piri client pdp proofset state` |
 | Deletion drain queued for over a proving period (`piri_pdp_proofset_deletion_drain_queued_timestamp_seconds`) | Critical | Check logs for the `PDPv0_ProcDel` task and its `processPieceDeletions` transactions |
 | Untracked add pieces for over 20 epochs (`piri_pdp_proofset_untracked_add_pieces_confirmed_epoch`) | Warning | Check logs for warnings about extracting pieces from the `addPieces` receipt |

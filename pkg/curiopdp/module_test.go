@@ -14,7 +14,7 @@ func TestProvideEngine_RegistersTheMachineUnderTheGivenID(t *testing.T) {
 	const id = "did:key:z6MkhaXgBZDvotDkL5257faiztiGiC2QtKLGpbnnEGta2doK"
 
 	lc := fxtest.NewLifecycle(t)
-	eng, err := provideEngine(lc, db, id, nil)
+	eng, err := provideEngine(lc, db, id, nil, registryWorkerChecked{})
 	require.NoError(t, err)
 	lc.RequireStart()
 	t.Cleanup(lc.RequireStop)
