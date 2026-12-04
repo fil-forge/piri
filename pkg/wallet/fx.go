@@ -30,7 +30,7 @@ func InitializeWallet(lc fx.Lifecycle, cfg app.PDPServiceConfig, wlt *LocalWalle
 			if has, err := wlt.Has(ctx, addr); err != nil {
 				return fmt.Errorf("failed to read wallet for address %s: %w", addr, err)
 			} else if !has {
-				return fmt.Errorf("pdp.owner_address %s has no key in the piri wallet; import it with 'piri wallet import'", addr)
+				return fmt.Errorf("pdp.owner_address %s has no key in the piri wallet; import it with 'piri wallet import', or, if 'piri wallet rotate-worker' was interrupted, run it again", addr)
 			}
 			return nil
 		},

@@ -285,7 +285,9 @@ func init() {
 	cobra.CheckErr(FullCmd.Flags().MarkHidden("contract-signing-service-url"))
 }
 
-func loadPresets() error {
+// LoadPresets sets the defaults of the network the config names (the network
+// key), so values the config leaves out come from that network's preset.
+func LoadPresets() error {
 	networkStr := viper.GetString("network")
 	if networkStr == "" {
 		// No network specified - all values must come from config/env/flags
@@ -346,7 +348,7 @@ func loadPresets() error {
 
 func fullServer(cmd *cobra.Command, _ []string) error {
 	// Apply network presets before loading config, but only for flags that weren't explicitly set
-	if err := loadPresets(); err != nil {
+	if err := LoadPresets(); err != nil {
 		return fmt.Errorf("loading presets: %w", err)
 	}
 

@@ -96,6 +96,6 @@ func registryWorkerMismatch(local common.Address, info contract.ServiceProviderR
 	if worker == local || (rotatingTo != nil && worker == *rotatingTo) {
 		return nil
 	}
-	return fmt.Errorf("eth_keys holds pdp key %s but the registry worker of provider %s is %s, so the registry would reject every proving message; the provider's worker was changed in the registry, and this node can prove only with the key of %s",
+	return fmt.Errorf("eth_keys holds pdp key %s but the registry worker of provider %s is %s, so the registry would reject every proving message; finish the rotation with 'piri wallet rotate-worker' and the wallet file of %s",
 		local.Hex(), info.ProviderId, worker.Hex(), worker.Hex())
 }
