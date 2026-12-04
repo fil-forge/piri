@@ -209,7 +209,7 @@ type bytesReadCloser struct{ *bytes.Reader }
 
 func (bytesReadCloser) Close() error { return nil }
 
-func (r bytesPieceReader) GetSharedPieceReader(context.Context, cid.Cid, bool) (storiface.Reader, uint64, error) {
+func (r bytesPieceReader) ReadForProof(context.Context, cid.Cid) (storiface.Reader, uint64, error) {
 	return bytesReadCloser{bytes.NewReader(r.data)}, uint64(len(r.data)), nil
 }
 
