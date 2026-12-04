@@ -193,6 +193,7 @@ type (
 	GetProviderStatusResponse struct {
 		ID                 uint64 `json:"id"`
 		Address            string `json:"address"`
+		Worker             string `json:"worker"`
 		Payee              string `json:"payee"`
 		IsRegistered       bool   `json:"isRegistered"`
 		IsActive           bool   `json:"isActive"`
