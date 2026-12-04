@@ -28,24 +28,7 @@ import (
 )
 
 var PDPModule = fx.Module("pdp",
-	// Every consumer gets the chain clients through chainrpc's wrappers, as the
-	// interfaces it needs, so each call is counted (piri_chain_rpc_calls). The
-	// raw clients stay provided only for the wrappers to take.
-	fx.Provide(
-		ProvideEthClient,
-		ProvideLotusClient,
-		provideChainRPCMetrics,
-		fx.Annotate(
-			provideInstrumentedEthClient,
-			fx.As(new(ethchain.EthClient)),
-			fx.As(new(service.EthClient)),
-			fx.As(new(bind.ContractBackend)),
-		),
-		fx.Annotate(
-			provideInstrumentedLotusClient,
-			fx.As(new(service.ChainClient)),
-		),
-	),
+	chainClients,
 	fx.Invoke(startChainRPCProbe),
 	// Blobs received without their digest are staged until the settle task
 	// moves them to their digest's key, so the blobstore every reader gets is
@@ -56,12 +39,7 @@ var PDPModule = fx.Module("pdp",
 		},
 		func(staging *blobstore.StagingStore) blobstore.Blobstore { return staging },
 	),
-	// The task engine records this node under its DID, which is unique per
-	// node and does not change with the listen address.
-	fx.Provide(fx.Annotate(
-		func(cfg app.IdentityConfig) string { return cfg.Issuer.DID().String() },
-		fx.ResultTags(curiopdp.MachineIDTag),
-	)),
+	machineID,
 	smartcontracts.Module,
 	pipeline.Module, // aggregation pipeline (commp/aggregate/add-roots) + removal sweep as harmonytasks
 	curiopdp.Module, // Curio pdpv0 pipeline (harmonytask + prove/proving-period) on harmonydb
@@ -69,6 +47,33 @@ var PDPModule = fx.Module("pdp",
 	piece.Module,
 	wallet.Module,
 )
+
+// chainClients provides the chain clients. Every consumer gets them through
+// chainrpc's wrappers, as the interfaces it needs, so each call is counted
+// (piri_chain_rpc_calls). The raw clients stay provided only for the wrappers
+// to take.
+var chainClients = fx.Provide(
+	ProvideEthClient,
+	ProvideLotusClient,
+	provideChainRPCMetrics,
+	fx.Annotate(
+		provideInstrumentedEthClient,
+		fx.As(new(ethchain.EthClient)),
+		fx.As(new(service.EthClient)),
+		fx.As(new(bind.ContractBackend)),
+	),
+	fx.Annotate(
+		provideInstrumentedLotusClient,
+		fx.As(new(service.ChainClient)),
+	),
+)
+
+// machineID provides the name the task engine records this node under: its
+// DID, which is unique per node and does not change with the listen address.
+var machineID = fx.Provide(fx.Annotate(
+	func(cfg app.IdentityConfig) string { return cfg.Issuer.DID().String() },
+	fx.ResultTags(curiopdp.MachineIDTag),
+))
 
 // provideChainRPCMetrics creates the chain RPC instruments on the global meter,
 // which the serve command configures before wiring.

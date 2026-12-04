@@ -38,6 +38,12 @@ func (mks *MemKeyStore) Has(ctx context.Context, s string) (bool, error) {
 	return has, nil
 }
 
+// Delete removes the named key.
+func (mks *MemKeyStore) Delete(ctx context.Context, k string) error {
+	delete(mks.m, k)
+	return nil
+}
+
 // List lists all the keys stored in the KeyStore
 func (mks *MemKeyStore) List(ctx context.Context) ([]KeyInfo, error) {
 	var out []KeyInfo

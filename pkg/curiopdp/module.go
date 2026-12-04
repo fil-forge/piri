@@ -42,36 +42,56 @@ const MachineIDTag = `name:"harmony_machine_id"`
 // Deferred to e2e/devnet: provisioning the signing key into eth_keys and
 // validating the watcher trigger chain end-to-end.
 var Module = fx.Module("curio-pdp",
+	senderProviders,
 	fx.Provide(
-		ProvideHarmonyDB,
-		provideChainSched,
 		provideAlerting,
 		provideWatcher,
 		provideNextPPChainAPI,
 		provideProveChainAPI,
-		provideSenderBundle,
-		provideSender,
 		provideS3PieceReader,
 		provideProofCache,
-		checkRegistryWorker,
 
 		// Tasks — each collected into the engine's task group.
-		fx.Annotate(provideSendTask, fx.ResultTags(taskGroup)),
 		fx.Annotate(provideInitTask, fx.ResultTags(taskGroup)),
 		fx.Annotate(provideNextTask, fx.ResultTags(taskGroup)),
 		fx.Annotate(provideProveTask, fx.ResultTags(taskGroup)),
 		fx.Annotate(provideSaveCacheTask, fx.ResultTags(taskGroup)),
 		fx.Annotate(provideSettleTask, fx.ResultTags(taskGroup)),
 		fx.Annotate(provideProcessDeletionsTask, fx.ResultTags(taskGroup)),
-
-		// Engine consumes the whole task group.
-		fx.Annotate(provideEngine, fx.ParamTags("", "", MachineIDTag, taskGroup, "")),
 	),
 	fx.Invoke(provisionPDPState),
 	// Before startPipeline: the chain head handler must be added to the
 	// chain scheduler before it runs.
 	fx.Invoke(registerPDPMetrics),
 	fx.Invoke(startPipeline),
+)
+
+// SenderModule runs only Curio's Ethereum sender and the watcher that records
+// receipts in message_waits_eth, over the same database, eth_keys checks and
+// machine identity as Module. Its task engine has no proving, aggregation or
+// settlement tasks, so nothing else sends from the pdp key while it runs.
+// piri wallet rotate-worker uses it to change the registry worker.
+//
+// Consumes ethchain.EthClient, service.ChainClient, app.StorageConfig,
+// app.PDPServiceConfig, *wallet.LocalWallet and the string named by
+// MachineIDTag.
+var SenderModule = fx.Module("curio-pdp-sender",
+	senderProviders,
+	fx.Invoke(provisionPDPState),
+	fx.Invoke(startMessageWatcher),
+)
+
+// senderProviders build what both modules share: the database, the chain
+// scheduler, Curio's sender and its send task, the registry worker check and
+// the task engine, which consumes the whole task group.
+var senderProviders = fx.Provide(
+	ProvideHarmonyDB,
+	provideChainSched,
+	provideSenderBundle,
+	provideSender,
+	checkRegistryWorker,
+	fx.Annotate(provideSendTask, fx.ResultTags(taskGroup)),
+	fx.Annotate(provideEngine, fx.ParamTags("", "", MachineIDTag, taskGroup, "")),
 )
 
 // SetContractAddresses installs Piri's configured PDP contract addresses into
@@ -216,6 +236,19 @@ func startPipeline(lc fx.Lifecycle, db *harmonydb.DB, ec ethchain.EthClient, cs 
 		// Start the pdpv0 watcher first (all AddWatcher calls are done by now), then
 		// the chain scheduler that feeds tipsets into it.
 		w.Run(context.Background())
+		go cs.Run(context.Background())
+		return nil
+	}})
+	return nil
+}
+
+// startMessageWatcher starts the receipt watcher and the chain scheduler that
+// feeds it, for a graph without the pdpv0 pipeline.
+func startMessageWatcher(lc fx.Lifecycle, db *harmonydb.DB, ec ethchain.EthClient, cs *chainsched.CurioChainSched, eng *harmonytask.TaskEngine) error {
+	if _, err := message.NewMessageWatcherEth(db, eng, cs, ec); err != nil {
+		return fmt.Errorf("starting eth message watcher: %w", err)
+	}
+	lc.Append(fx.Hook{OnStart: func(context.Context) error {
 		go cs.Run(context.Background())
 		return nil
 	}})

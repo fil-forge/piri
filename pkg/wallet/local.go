@@ -111,6 +111,15 @@ func (w *LocalWallet) Has(ctx context.Context, addr common.Address) (bool, error
 	return w.keystore.Has(ctx, KNamePrefix+addr.String())
 }
 
+// Delete removes the key for addr from the keystore.
+func (w *LocalWallet) Delete(ctx context.Context, addr common.Address) error {
+	w.keysMu.Lock()
+	defer w.keysMu.Unlock()
+
+	delete(w.keys, addr)
+	return w.keystore.Delete(ctx, KNamePrefix+addr.String())
+}
+
 func (w *LocalWallet) findKey(ctx context.Context, addr common.Address) (*Key, error) {
 	w.keysMu.Lock()
 	defer w.keysMu.Unlock()
