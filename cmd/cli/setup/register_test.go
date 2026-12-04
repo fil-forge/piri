@@ -393,6 +393,40 @@ func TestGenerateConfig(t *testing.T) {
 		require.Equal(t, "flags-s3.example.com:9000", result.Repo.S3.Endpoint)
 		require.Equal(t, "flags-winner-", result.Repo.S3.BucketPrefix)
 	})
+
+	// The payee only matters at first registration, but init writes it so
+	// the server's own register path pays the same address.
+	t.Run("payee address flag", func(t *testing.T) {
+		generate := func(t *testing.T, args ...string) config.FullServerConfig {
+			t.Helper()
+			t.Setenv("PIRI_PDP_LOTUS_AUTH_TOKEN", "fixture-lotus-token")
+			var got config.FullServerConfig
+			_, err := toml.Decode(string(generateGoldenConfig(t, append([]string{
+				"--network=" + string(presets.AvailableNetworks[0]),
+				"--db-postgres-url=postgres://piri@db.example.com:5432/piri",
+			}, args...))), &got)
+			require.NoError(t, err)
+			return got
+		}
+
+		require.Empty(t, generate(t).PDPService.PayeeAddress)
+		payee := "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed" // EIP-55 checksummed, written verbatim
+		require.Equal(t, payee, generate(t, "--payee-address="+payee).PDPService.PayeeAddress)
+	})
+
+	t.Run("invalid payee address flag", func(t *testing.T) {
+		for _, payee := range []string{"not-an-address", "0x0000000000000000000000000000000000000000"} {
+			t.Setenv("PIRI_PDP_LOTUS_AUTH_TOKEN", "fixture-lotus-token")
+			cmd := &cobra.Command{Use: "init"}
+			addInitFlags(cmd)
+			require.NoError(t, cmd.ParseFlags(append(append([]string{
+				"--network=" + string(presets.AvailableNetworks[0]),
+				"--db-postgres-url=postgres://piri@db.example.com:5432/piri",
+			}, goldenCommonArgs...), "--payee-address="+payee)))
+			_, err := parseAndValidateFlags(cmd)
+			require.ErrorContains(t, err, "--payee-address")
+		}
+	})
 }
 
 // The base config's [telemetry] section has to survive init: it is the only way
@@ -577,6 +611,62 @@ func TestParseAndValidateFlags_BaseConfigS3Path(t *testing.T) {
 	require.NoError(t, err)
 
 	require.Equal(t, "fixture/piri-0/", flags.storage.s3.Path)
+}
+
+// A payee in the base config is registered like the flag's, and the flag
+// overrides it.
+func TestParseAndValidateFlags_BaseConfigPayee(t *testing.T) {
+	fixture, err := os.ReadFile(filepath.Join("testdata", "generated-config", "base-config.toml"))
+	require.NoError(t, err)
+	const basePayee = "0x8901234567890123456789012345678901234567"
+	require.Contains(t, string(fixture), `payee_address = "`+basePayee+`"`)
+
+	parse := func(t *testing.T, baseConfig string, args ...string) (*initFlags, error) {
+		t.Helper()
+		path := filepath.Join(t.TempDir(), "base-config.toml")
+		require.NoError(t, os.WriteFile(path, []byte(baseConfig), 0o600))
+		t.Setenv("PIRI_PDP_LOTUS_AUTH_TOKEN", "fixture-lotus-token")
+		cmd := &cobra.Command{Use: "init"}
+		addInitFlags(cmd)
+		require.NoError(t, cmd.ParseFlags(append(append([]string{}, goldenCommonArgs...),
+			append([]string{"--base-config=" + path, "--registrar-url=https://registrar.example.com"}, args...)...)))
+		return parseAndValidateFlags(cmd)
+	}
+
+	t.Run("from the base config", func(t *testing.T) {
+		flags, err := parse(t, string(fixture))
+		require.NoError(t, err)
+		require.Equal(t, basePayee, flags.payeeAddress)
+		got, err := initPDPServiceConfig(flags, common.HexToAddress("0x9012345678901234567890123456789012345678")).ToAppConfig()
+		require.NoError(t, err)
+		require.Equal(t, common.HexToAddress(basePayee), got.PayeeAddress)
+	})
+
+	t.Run("flag overrides the base config", func(t *testing.T) {
+		const flagPayee = "0x00000000000000000000000000000000000000bb"
+		flags, err := parse(t, string(fixture), "--payee-address="+flagPayee)
+		require.NoError(t, err)
+		require.Equal(t, flagPayee, flags.payeeAddress)
+	})
+
+	t.Run("invalid base config payee", func(t *testing.T) {
+		_, err := parse(t, strings.Replace(string(fixture), basePayee, "0x0000000000000000000000000000000000000000", 1))
+		require.ErrorContains(t, err, "pdp.payee_address in --base-config")
+	})
+}
+
+func TestWarnPayeeMismatch(t *testing.T) {
+	registered := common.HexToAddress("0x00000000000000000000000000000000000000aa")
+	warning := func(configured string) string {
+		var out bytes.Buffer
+		cmd := &cobra.Command{}
+		cmd.SetErr(&out)
+		warnPayeeMismatch(cmd, configured, registered)
+		return out.String()
+	}
+	require.Empty(t, warning(""))
+	require.Empty(t, warning("0x00000000000000000000000000000000000000AA"))
+	require.Contains(t, warning("0x00000000000000000000000000000000000000bb"), "already registered with payee "+registered.String())
 }
 
 func TestParseAndValidateFlags_Database(t *testing.T) {

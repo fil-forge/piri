@@ -48,6 +48,26 @@ func TestRequireProviderRegistered(t *testing.T) {
 	}
 }
 
+func TestGetProviderStatusReportsRegistryRoles(t *testing.T) {
+	local := common.HexToAddress("0x1111111111111111111111111111111111111111")
+	worker := common.HexToAddress("0x2222222222222222222222222222222222222222")
+	payee := common.HexToAddress("0x3333333333333333333333333333333333333333")
+	service := &PDPService{
+		address: local,
+		registryContract: &mockRegistry{
+			isRegistered: true,
+			providerInfo: &smartcontracts.ProviderInfo{ID: big.NewInt(7), ServiceProvider: worker, Payee: payee, IsActive: true},
+		},
+		serviceContract: &mockServiceContract{approved: true},
+	}
+
+	status, err := service.GetProviderStatus(context.Background())
+	require.NoError(t, err)
+	require.Equal(t, local, status.Address)
+	require.Equal(t, worker, status.Worker)
+	require.Equal(t, payee, status.Payee)
+}
+
 // mockRegistry implements smartcontracts.Registry for testing
 type mockRegistry struct {
 	isRegistered bool
