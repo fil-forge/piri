@@ -248,42 +248,57 @@ func Accept(ctx context.Context, deps AcceptDeps, req *AcceptRequest) (resp *Acc
 	// the other: a reject that comes later sees the acceptance, an allocation
 	// released first is not accepted, and bytes the sweep removed first are
 	// not found.
-	err = deps.Tx.Run(ctx, func(ctx context.Context) error {
-		if err := lockAcceptedAllocation(ctx, deps, req); err != nil {
-			return err
-		}
-		if err := deps.Acceptances.Put(ctx, acc); err != nil {
-			log.Errorw("putting acceptance for blob", "error", err)
-			return fmt.Errorf("putting acceptance for blob: %w", err)
-		}
-
-		// submit the piece for aggregation
-		if err := deps.Commp.Enqueue(ctx, req.Blob.Digest); err != nil {
-			log.Errorw("submitting piece for aggregation", "error", err)
-			return fmt.Errorf("submitting piece for aggregation: %w", err)
-		}
-
-		// The allocation the acceptance accepted becomes the space's
-		// allocation of the blob again if a later allocation of the same
-		// content replaced it: a reject of it then finds the acceptance, and
-		// a reject of the other finds nothing to drop.
-		if req.Allocation != nil {
-			if err := deps.Pending.MakeCurrent(ctx, req.Blob.Digest, req.Space, *req.Allocation); err != nil {
-				log.Errorw("recording accepted allocation", "error", err)
-				return fmt.Errorf("recording accepted allocation: %w", err)
+	//
+	// The transaction holds one pool connection from its first statement to
+	// its commit, so the spans below say where that time goes. What the
+	// transaction span holds beyond its children is waiting for a pool
+	// connection and the commit.
+	err = traced(ctx, "blob.accept.transaction", func(ctx context.Context) error {
+		return deps.Tx.Run(ctx, func(ctx context.Context) error {
+			if err := lockAcceptedAllocation(ctx, deps, req); err != nil {
+				return err
 			}
-		}
+			if err := traced(ctx, "blob.accept.put_acceptance", func(ctx context.Context) error {
+				return deps.Acceptances.Put(ctx, acc)
+			}); err != nil {
+				log.Errorw("putting acceptance for blob", "error", err)
+				return fmt.Errorf("putting acceptance for blob: %w", err)
+			}
 
-		if err := deps.ClaimStore.Put(ctx, claim); err != nil {
-			log.Errorw("putting location claim for blob", "error", err)
-			return fmt.Errorf("putting location claim for blob: %w", err)
-		}
+			// submit the piece for aggregation
+			if err := deps.Commp.Enqueue(ctx, req.Blob.Digest); err != nil {
+				log.Errorw("submitting piece for aggregation", "error", err)
+				return fmt.Errorf("submitting piece for aggregation: %w", err)
+			}
 
-		if err := deps.Publisher.Publish(ctx, claim); err != nil {
-			log.Errorw("publishing location commitment", "error", err)
-			return fmt.Errorf("publishing location commitment: %w", err)
-		}
-		return nil
+			// The allocation the acceptance accepted becomes the space's
+			// allocation of the blob again if a later allocation of the same
+			// content replaced it: a reject of it then finds the acceptance, and
+			// a reject of the other finds nothing to drop.
+			if req.Allocation != nil {
+				if err := traced(ctx, "blob.accept.make_current", func(ctx context.Context) error {
+					return deps.Pending.MakeCurrent(ctx, req.Blob.Digest, req.Space, *req.Allocation)
+				}); err != nil {
+					log.Errorw("recording accepted allocation", "error", err)
+					return fmt.Errorf("recording accepted allocation: %w", err)
+				}
+			}
+
+			if err := traced(ctx, "blob.accept.put_claim", func(ctx context.Context) error {
+				return deps.ClaimStore.Put(ctx, claim)
+			}); err != nil {
+				log.Errorw("putting location claim for blob", "error", err)
+				return fmt.Errorf("putting location claim for blob: %w", err)
+			}
+
+			if err := traced(ctx, "blob.accept.publish_claim", func(ctx context.Context) error {
+				return deps.Publisher.Publish(ctx, claim)
+			}); err != nil {
+				log.Errorw("publishing location commitment", "error", err)
+				return fmt.Errorf("publishing location commitment: %w", err)
+			}
+			return nil
+		})
 	})
 	if err != nil {
 		return nil, err
@@ -318,7 +333,9 @@ func lockAcceptedAllocation(ctx context.Context, deps AcceptDeps, req *AcceptReq
 		if req.Allocation == nil {
 			return fmt.Errorf("accept without a digest does not identify its allocation")
 		}
-		if err := allocs.LockPending(ctx, *req.Allocation); err != nil {
+		if err := traced(ctx, "blob.accept.lock_pending", func(ctx context.Context) error {
+			return allocs.LockPending(ctx, *req.Allocation)
+		}); err != nil {
 			log.Errorw("locking pending allocation", "error", err)
 			return fmt.Errorf("locking pending allocation: %w", err)
 		}
@@ -336,17 +353,25 @@ func lockAcceptedAllocation(ctx context.Context, deps AcceptDeps, req *AcceptReq
 			return allocationNotFound(*req.Allocation)
 		}
 	}
-	if err := allocs.LockBlob(ctx, req.Blob.Digest); err != nil {
+	if err := traced(ctx, "blob.accept.lock_blob", func(ctx context.Context) error {
+		return allocs.LockBlob(ctx, req.Blob.Digest)
+	}); err != nil {
 		log.Errorw("locking blob", "error", err)
 		return fmt.Errorf("locking blob: %w", err)
 	}
 	// ensure the blob exists, else it cannot be accepted.
-	found, err := deps.Pieces.Has(ctx, req.Blob.Digest)
+	var found bool
+	err := traced(ctx, "blob.accept.check_piece", func(ctx context.Context) (err error) {
+		found, err = deps.Pieces.Has(ctx, req.Blob.Digest)
+		return err
+	})
 	if err != nil {
 		log.Errorw("finding piece for blob", "error", err)
 		return fmt.Errorf("finding piece for blob: %w", err)
 	}
-	if err := allocs.Lock(ctx, req.Blob.Digest, req.Space); err != nil {
+	if err := traced(ctx, "blob.accept.lock_allocation", func(ctx context.Context) error {
+		return allocs.Lock(ctx, req.Blob.Digest, req.Space)
+	}); err != nil {
 		log.Errorw("locking allocation", "error", err)
 		return fmt.Errorf("locking allocation: %w", err)
 	}
