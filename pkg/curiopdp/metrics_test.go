@@ -9,6 +9,7 @@ import (
 
 	"github.com/curiostorage/harmonyquery"
 	"github.com/ethereum/go-ethereum/accounts/abi/bind"
+	"github.com/ethereum/go-ethereum/common"
 	"github.com/filecoin-project/curio/harmony/harmonydb"
 	"github.com/filecoin-project/go-address"
 	"github.com/filecoin-project/go-state-types/abi"
@@ -34,6 +35,16 @@ func (f fakeVerifier) GetDataSetLastProvenEpoch(_ *bind.CallOpts, setID *big.Int
 	return big.NewInt(epoch), nil
 }
 
+// fakeBalances answers BalanceAt from a map.
+type fakeBalances map[common.Address]*big.Int
+
+func (f fakeBalances) BalanceAt(_ context.Context, addr common.Address, _ *big.Int) (*big.Int, error) {
+	if b, ok := f[addr]; ok {
+		return b, nil
+	}
+	return nil, errors.New("any-rpc-error")
+}
+
 type fakeSource struct {
 	sets             []proofSetState
 	setsErr          error
@@ -41,6 +52,12 @@ type fakeSource struct {
 	lastErr          error
 	pool             harmonyquery.PoolStat
 	proofCacheOldest time.Duration
+	worker           common.Address
+	balance          *big.Int
+}
+
+func (f *fakeSource) workerBalance(context.Context) (common.Address, *big.Int, bool, error) {
+	return f.worker, f.balance, f.balance != nil, nil
 }
 
 func (f *fakeSource) oldestPendingProofCache(context.Context) (time.Duration, error) {
@@ -220,11 +237,11 @@ func TestProofSetAndTaskGauges(t *testing.T) {
 	src := &fakeSource{
 		sets: []proofSetState{
 			{ID: 7, ProveAtEpoch: ptr(1000), ChallengeWindow: ptr(60), ProvingPeriod: ptr(2880), LastProvenEpoch: ptr(900)},
-			// 8: window and period unknown; 9: no schedule, drain queued, an
-			// untracked add; 10 and 11: unrecoverable.
-			{ID: 8, ProveAtEpoch: ptr(2000)},
+			// 8: window and period unknown, proving deferred; 9: no schedule,
+			// drain queued, an untracked add; 10 and 11: unrecoverable.
+			{ID: 8, ProveAtEpoch: ptr(2000), RetryEpoch: ptr(4000)},
 			{ID: 9, ChallengeWindow: ptr(60), ProvingPeriod: ptr(2880), DrainQueuedAt: &drainQueued, LastProvenEpoch: ptr(950), UntrackedAddPiecesEpoch: ptr(940)},
-			{ID: 10, ChallengeWindow: ptr(60), ProvingPeriod: ptr(2880), UnrecoverableEpoch: ptr(400), DrainQueuedAt: &drainQueued, LastProvenEpoch: ptr(100), UntrackedAddPiecesEpoch: ptr(90)},
+			{ID: 10, ChallengeWindow: ptr(60), ProvingPeriod: ptr(2880), UnrecoverableEpoch: ptr(400), RetryEpoch: ptr(4000), DrainQueuedAt: &drainQueued, LastProvenEpoch: ptr(100), UntrackedAddPiecesEpoch: ptr(90)},
 			{ID: 11, UnrecoverableEpoch: ptr(450)},
 		},
 		last: map[string]time.Time{"PDPv0_Prove": proveAt},
@@ -237,6 +254,8 @@ func TestProofSetAndTaskGauges(t *testing.T) {
 	require.Equal(t, map[string]int64{"7": 2880}, got["piri_pdp_proofset_proving_period_epochs"])
 	// Unrecoverable proof sets are counted, not reported per proof set.
 	require.Equal(t, map[string]int64{"": 2}, got["piri_pdp_proofsets_unrecoverable"])
+	// An unrecoverable set is not counted as deferred.
+	require.Equal(t, map[string]int64{"": 1}, got["piri_pdp_proofsets_deferred"])
 	// A queued drain is reported whether or not a schedule is set.
 	require.Equal(t, map[string]int64{"9": drainQueued.Unix()}, got["piri_pdp_proofset_deletion_drain_queued_timestamp_seconds"])
 	// The last proven epoch is reported whenever it was read, schedule or not.
@@ -245,6 +264,29 @@ func TestProofSetAndTaskGauges(t *testing.T) {
 	// it is what keeps a new set from getting one.
 	require.Equal(t, map[string]int64{"9": 940}, got["piri_pdp_proofset_untracked_add_pieces_confirmed_epoch"])
 	require.Equal(t, map[string]int64{"PDPv0_Prove": proveAt.Unix()}, got["piri_pdp_task_last_success_timestamp_seconds"])
+}
+
+func TestWorkerBalanceGauge(t *testing.T) {
+	worker := common.HexToAddress("0x1111111111111111111111111111111111111111")
+	// 12.5 FIL, more than an int64 of attoFIL holds.
+	balance, _ := new(big.Int).SetString("12500000000000000000", 10)
+	reader := startTestMetrics(t, &chainHead{}, &fakeSource{worker: worker, balance: balance})
+
+	var rm metricdata.ResourceMetrics
+	require.NoError(t, reader.Collect(context.Background(), &rm))
+	var points []metricdata.DataPoint[float64]
+	for _, sm := range rm.ScopeMetrics {
+		for _, m := range sm.Metrics {
+			if m.Name == "piri_pdp_worker_balance_fil" {
+				points = m.Data.(metricdata.Gauge[float64]).DataPoints
+			}
+		}
+	}
+	require.Len(t, points, 1)
+	require.Equal(t, 12.5, points[0].Value)
+	addr, ok := points[0].Attributes.Value("address")
+	require.True(t, ok)
+	require.Equal(t, worker.Hex(), addr.AsString())
 }
 
 func TestUnrecoverableReportedWhenZero(t *testing.T) {
@@ -276,11 +318,11 @@ func TestDBMetricsSource(t *testing.T) {
 	require.NoError(t, err)
 	_, err = db.Exec(ctx, `
 		INSERT INTO pdp_data_sets (id, create_message_hash, service, prove_at_epoch, challenge_window, proving_period,
-		                           unrecoverable_proving_failure_epoch) VALUES
-			(1, '0x1', 'storacha', 1000, 60, 2880, NULL),
-			(2, '0x2', 'storacha', NULL, 60, 2880, 900),
-			(3, '0x3', 'other',    3000, 60, 2880, NULL),
-			(4, '0x4', 'storacha', 4000, NULL, NULL, NULL)`)
+		                           unrecoverable_proving_failure_epoch, proving_retry_epoch) VALUES
+			(1, '0x1', 'storacha', 1000, 60, 2880, NULL, 3880),
+			(2, '0x2', 'storacha', NULL, 60, 2880, 900, NULL),
+			(3, '0x3', 'other',    3000, 60, 2880, NULL, NULL),
+			(4, '0x4', 'storacha', 4000, NULL, NULL, NULL, NULL)`)
 	require.NoError(t, err)
 	_, err = db.Exec(ctx, `INSERT INTO pdpv0_deletion_drain (data_set, created_at) VALUES (4, '2026-01-01T00:30:00Z')`)
 	require.NoError(t, err)
@@ -317,10 +359,25 @@ func TestDBMetricsSource(t *testing.T) {
 	}
 	drainQueued := t0.Add(30 * time.Minute)
 	require.Equal(t, []proofSetState{
-		{ID: 1, ProveAtEpoch: ptr(1000), ChallengeWindow: ptr(60), ProvingPeriod: ptr(2880), LastProvenEpoch: ptr(950)},
+		{ID: 1, ProveAtEpoch: ptr(1000), ChallengeWindow: ptr(60), ProvingPeriod: ptr(2880), RetryEpoch: ptr(3880), LastProvenEpoch: ptr(950)},
 		{ID: 2, ChallengeWindow: ptr(60), ProvingPeriod: ptr(2880), UnrecoverableEpoch: ptr(900)},
 		{ID: 4, ProveAtEpoch: ptr(4000), DrainQueuedAt: &drainQueued},
 	}, sets)
+
+	// The worker is the eth_keys pdp key; with none, nothing is reported.
+	src.balances = fakeBalances{}
+	_, _, ok, err := src.workerBalance(ctx)
+	require.NoError(t, err)
+	require.False(t, ok)
+	worker := common.HexToAddress("0x1111111111111111111111111111111111111111")
+	_, err = db.Exec(ctx, `INSERT INTO eth_keys (address, private_key, role) VALUES ($1, $2, 'pdp')`, worker.Hex(), []byte{1})
+	require.NoError(t, err)
+	src.balances = fakeBalances{worker: big.NewInt(42)}
+	addr, balance, ok, err := src.workerBalance(ctx)
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.Equal(t, worker, addr)
+	require.Equal(t, big.NewInt(42), balance)
 
 	last, err := src.lastTaskSuccesses(ctx)
 	require.NoError(t, err)

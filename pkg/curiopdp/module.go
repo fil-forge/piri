@@ -54,6 +54,7 @@ var Module = fx.Module("curio-pdp",
 		provideSender,
 		provideS3PieceReader,
 		provideProofCache,
+		checkRegistryWorker,
 
 		// Tasks — each collected into the engine's task group.
 		fx.Annotate(provideSendTask, fx.ResultTags(taskGroup)),
@@ -65,7 +66,7 @@ var Module = fx.Module("curio-pdp",
 		fx.Annotate(provideProcessDeletionsTask, fx.ResultTags(taskGroup)),
 
 		// Engine consumes the whole task group.
-		fx.Annotate(provideEngine, fx.ParamTags("", "", MachineIDTag, taskGroup)),
+		fx.Annotate(provideEngine, fx.ParamTags("", "", MachineIDTag, taskGroup, "")),
 	),
 	fx.Invoke(provisionPDPState),
 	// Before startPipeline: the chain head handler must be added to the
@@ -96,8 +97,9 @@ func SetContractAddresses(cfg app.PDPServiceConfig) {
 func provideChainSched(n service.ChainClient) *chainsched.CurioChainSched { return chainsched.New(n) }
 
 // provideAlerting: Piri has no alerting subsystem, so PDP components that require a
-// curioalerting.AlertingInterface get a no-op sink.
-func provideAlerting() curioalerting.AlertingInterface { return noopAlerting{} }
+// curioalerting.AlertingInterface get a sink that logs each event at error
+// level, such as Curio's PDP worker wallet mismatch, and drops conditions.
+func provideAlerting() curioalerting.AlertingInterface { return logAlerting{} }
 
 // provideWatcher: the async ordered PDPv0 chain watcher. It registers a handler on
 // the chain scheduler at construction; the pdpv0 tasks register their per-tipset
@@ -176,7 +178,9 @@ func (resourceInspector) GetResources() (resources.Resources, error) { return re
 // starts the task engine. harmonytask calls the value a host-and-port, but the
 // engine Piri embeds only stores and compares it: it keys the machine row,
 // cordon and restart requests, and the completed-by column of task history.
-func provideEngine(lc fx.Lifecycle, db *harmonydb.DB, machineID string, tasks []harmonytask.TaskInterface) (*harmonytask.TaskEngine, error) {
+// It takes the result of checkRegistryWorker so that check runs first: the
+// engine recovers and starts pending tasks as it is built.
+func provideEngine(lc fx.Lifecycle, db *harmonydb.DB, machineID string, tasks []harmonytask.TaskInterface, _ registryWorkerChecked) (*harmonytask.TaskEngine, error) {
 	// Piri runs a single machine, so it opens no peer connections: a nil
 	// connector makes harmonytask use its no-op one.
 	eng, err := harmonytask.New(db, tasks, machineID, nil, resourceInspector{})
@@ -219,14 +223,18 @@ func startPipeline(lc fx.Lifecycle, db *harmonydb.DB, ec ethchain.EthClient, cs 
 	return nil
 }
 
-// noopAlerting is a no-op curioalerting.AlertingInterface for Curio components that
-// require one; Piri has no alerting subsystem.
-type noopAlerting struct{}
+// logAlerting is the curioalerting.AlertingInterface for Curio components that
+// require one. Piri has no alerting subsystem, so events go to the log at
+// error level, where log-based alerting can find them.
+type logAlerting struct{}
 
-func (noopAlerting) EmitEvent(context.Context, curioalerting.AlertEvent) error { return nil }
-func (noopAlerting) ActivateCondition(context.Context, curioalerting.AlertCondition, string) error {
+func (logAlerting) EmitEvent(_ context.Context, e curioalerting.AlertEvent) error {
+	log.Errorw("curio alert", "system", e.System, "subsystem", e.Subsystem, "message", e.Message, "context", e.Context)
 	return nil
 }
-func (noopAlerting) ResolveCondition(context.Context, curioalerting.AlertCondition) error {
+func (logAlerting) ActivateCondition(context.Context, curioalerting.AlertCondition, string) error {
+	return nil
+}
+func (logAlerting) ResolveCondition(context.Context, curioalerting.AlertCondition) error {
 	return nil
 }
