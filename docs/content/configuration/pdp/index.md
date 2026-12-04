@@ -13,11 +13,11 @@ PDP (Provable Data Possession) service configuration.
 
 ### `owner_address`
 
-Ethereum address that owns the proof set.
+Ethereum address the node submits PDP messages from: the provider's worker in the registry. Its key must be in the Piri wallet. [`piri wallet rotate-worker`](../../cli/wallet/rotate-worker.md) changes it.
 
 ### `payee_address`
 
-Ethereum address that receives the node's storage payments. Defaults to `owner_address`. The address needs its `0x` prefix, and a mixed-case address must carry a valid EIP-55 checksum. Piri never signs with this address, so its key does not need to be in the Piri wallet. Piri reads it only when the node first registers with the provider registry; on a registered node, changing it does nothing. `piri client pdp provider status` shows the payee the registry holds.
+Ethereum address that receives the node's storage payments. Defaults to `owner_address`. The address needs its `0x` prefix, and a mixed-case address must carry a valid EIP-55 checksum. Piri never signs with this address, so its key does not need to be in the Piri wallet. Piri reads it only when the node first registers with the provider registry; on a registered node, changing it does nothing. `piri client pdp provider status` shows the payee the registry holds. After `piri wallet rotate-worker`, it holds the previous wallet, which stays the payee.
 
 ### `lotus_endpoint`
 
