@@ -22,6 +22,7 @@ import (
 	"github.com/fil-forge/ucantone/ucan/promise"
 
 	piritestutil "github.com/fil-forge/piri/pkg/internal/testutil"
+	"github.com/fil-forge/piri/pkg/pdp/types"
 	"github.com/fil-forge/piri/pkg/store"
 	"github.com/fil-forge/piri/pkg/store/acceptancestore"
 	"github.com/fil-forge/piri/pkg/store/acceptancestore/acceptance"
@@ -55,6 +56,7 @@ func setupRemovalTest(t *testing.T) *removalWorld {
 	}
 	w.svc = &PDPService{
 		db:              db,
+		name:            types.ServiceLabel,
 		blobstore:       w.bs,
 		acceptanceStore: w.accepts,
 		allocationStore: w.allocs,
@@ -134,8 +136,8 @@ func (w *removalWorld) seedParkedChain(t *testing.T, commpV2 string) int64 {
 	ctx := t.Context()
 	_, err := w.db.Exec(ctx, `
 		INSERT INTO pdp_services (id, pubkey, service_label)
-		VALUES (1, $1, 'storacha') ON CONFLICT DO NOTHING
-	`, []byte{1})
+		VALUES (1, $1, $2) ON CONFLICT DO NOTHING
+	`, []byte{1}, types.ServiceLabel)
 	require.NoError(t, err)
 
 	var pieceID int64
@@ -153,8 +155,8 @@ func (w *removalWorld) seedParkedChain(t *testing.T, commpV2 string) int64 {
 	var pieceRefID int64
 	require.NoError(t, w.db.QueryRow(ctx, `
 		INSERT INTO pdp_piecerefs (service, piece_cid, piece_ref)
-		VALUES ('storacha', $1, $2) RETURNING id
-	`, commpV2, refID).Scan(&pieceRefID))
+		VALUES ($1, $2, $3) RETURNING id
+	`, types.ServiceLabel, commpV2, refID).Scan(&pieceRefID))
 	return pieceRefID
 }
 
@@ -170,8 +172,8 @@ func (w *removalWorld) seedAddMessage(t *testing.T) {
 	require.NoError(t, err)
 	_, err = w.db.Exec(t.Context(), `
 		INSERT INTO pdp_data_sets (id, create_message_hash, service)
-		VALUES (1, '0xadd', 'storacha') ON CONFLICT DO NOTHING
-	`)
+		VALUES (1, '0xadd', $1) ON CONFLICT DO NOTHING
+	`, types.ServiceLabel)
 	require.NoError(t, err)
 }
 

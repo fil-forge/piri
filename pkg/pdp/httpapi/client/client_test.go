@@ -7,6 +7,8 @@ import (
 	"github.com/fil-forge/ucantone/testutil"
 	"github.com/golang-jwt/jwt/v4"
 	"github.com/stretchr/testify/require"
+
+	"github.com/fil-forge/piri/pkg/pdp/types"
 )
 
 func TestCreateAuthBearerTokenFromID(t *testing.T) {
@@ -25,7 +27,7 @@ func TestCreateAuthBearerTokenFromID(t *testing.T) {
 
 	claims, ok := parsed.Claims.(jwt.MapClaims)
 	require.True(t, ok)
-	require.Equal(t, "storacha", claims["service_name"])
+	require.Equal(t, types.ServiceLabel, claims["service_name"])
 }
 
 func TestWithBearerFromSignerSetsHeader(t *testing.T) {

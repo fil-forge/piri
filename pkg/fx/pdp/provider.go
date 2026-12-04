@@ -67,6 +67,7 @@ type Params struct {
 	ID               app.IdentityConfig
 	ServerConfig     app.ServerConfig
 	DB               *harmonydb.DB // curio harmonydb (unnamed; provided by curiopdp.Module) — single DB surface
+	ServiceLabel     service.ServiceLabel
 	Config           app.PDPServiceConfig
 	BlobStore        *blobstore.StagingStore
 	AcceptanceStore  acceptancestore.AcceptanceStore
@@ -92,6 +93,7 @@ func ProvidePDPService(params Params) (*service.PDPService, error) {
 		params.ID.Issuer,
 		params.ServerConfig.PublicURL,
 		params.DB,
+		params.ServiceLabel,
 		params.BlobStore,
 		params.AcceptanceStore,
 		params.AllocationStore,

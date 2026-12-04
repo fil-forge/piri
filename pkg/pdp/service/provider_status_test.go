@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/fil-forge/piri/pkg/pdp/smartcontracts"
+	"github.com/fil-forge/piri/pkg/pdp/types"
 )
 
 func TestRequireProviderRegistered(t *testing.T) {
@@ -28,7 +29,7 @@ func TestRequireProviderRegistered(t *testing.T) {
 			// Registration status is read purely from the contracts; no DB
 			// is involved on the Curio-based core.
 			service := &PDPService{
-				name: "storacha",
+				name: types.ServiceLabel,
 				registryContract: &mockRegistry{
 					isRegistered: tc.isRegistered,
 					providerInfo: &smartcontracts.ProviderInfo{ID: big.NewInt(1)},

@@ -50,8 +50,8 @@ func setupUploadTest(t *testing.T) *uploadWorld {
 	// Upload rows reference the service, as provisioning leaves it.
 	_, err := db.Exec(t.Context(), `
 		INSERT INTO pdp_services (id, pubkey, service_label)
-		VALUES (1, $1, 'storacha') ON CONFLICT DO NOTHING
-	`, []byte{1})
+		VALUES (1, $1, $2) ON CONFLICT DO NOTHING
+	`, []byte{1}, types.ServiceLabel)
 	require.NoError(t, err)
 	base := blobstore.NewDatastoreStore(dssync.MutexWrap(datastore.NewMapDatastore()))
 	w := &uploadWorld{
@@ -64,6 +64,7 @@ func setupUploadTest(t *testing.T) *uploadWorld {
 	require.NoError(t, err)
 	w.svc = &PDPService{
 		db:              db,
+		name:            types.ServiceLabel,
 		blobstore:       w.bs,
 		allocationStore: w.allocs,
 		acceptanceStore: w.accepts,

@@ -110,6 +110,7 @@ func New(
 	id ucan.Issuer,
 	endpoint url.URL,
 	db *harmonydb.DB, // curio harmonydb — single DB surface
+	label ServiceLabel,
 	bs *blobstore.StagingStore,
 	acceptanceStore acceptancestore.AcceptanceStore,
 	allocationStore allocationstore.AllocationStore,
@@ -138,7 +139,7 @@ func New(
 		address:          cfg.OwnerAddress,
 		db:               db,
 		cancels:          cancels,
-		name:             "storacha",
+		name:             string(label),
 		pieceResolver:    resolver,
 		pieceReader:      reader,
 		blobstore:        bs,

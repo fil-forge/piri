@@ -46,7 +46,7 @@ func (p *PDPService) AllocatePiece(ctx context.Context, allocation types.PieceAl
 			_, err := tx.Exec(
 				`INSERT INTO pdp_piece_uploads (id, service, notify_url, check_hash_codec, check_hash, check_size, allocation)
 				 VALUES ($1, $2, $3, $4, NULL, $5, $6)`,
-				uploadUUID.String(), "storacha", "", allocation.Piece.Name, allocation.Piece.Size, allocation.Allocation.String())
+				uploadUUID.String(), p.name, "", allocation.Piece.Name, allocation.Piece.Size, allocation.Allocation.String())
 			return err
 		}); err != nil {
 			return nil, fmt.Errorf("failed to store upload request in database: %w", err)
@@ -80,7 +80,7 @@ func (p *PDPService) AllocatePiece(ctx context.Context, allocation types.PieceAl
 		_, err := tx.Exec(
 			`INSERT INTO pdp_piece_uploads (id, service, notify_url, check_hash_codec, check_hash, check_size)
 			 VALUES ($1, $2, $3, $4, $5, $6)`,
-			uploadUUID.String(), "storacha", notifyURL, allocation.Piece.Name, allocation.Piece.Hash, allocation.Piece.Size)
+			uploadUUID.String(), p.name, notifyURL, allocation.Piece.Name, allocation.Piece.Hash, allocation.Piece.Size)
 		return err
 	}); err != nil {
 		return nil, fmt.Errorf("failed to store upload request in database: %w", err)

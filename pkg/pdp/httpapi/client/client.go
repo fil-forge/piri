@@ -159,7 +159,7 @@ func NewFromConfig(cfg config.Client) (*Client, error) {
 
 func createAuthBearerTokenFromID(id multikey.Signer) (string, error) {
 	claims := jwt.MapClaims{
-		"service_name": "storacha",
+		"service_name": types.ServiceLabel,
 	}
 
 	// Create the token
@@ -213,6 +213,7 @@ func (c *Client) GetProofSetStatus(ctx context.Context, txHash common.Hash) (*ty
 		TxStatus: resp.TxStatus,
 		Created:  resp.ProofsetCreated,
 		ID:       id,
+		Service:  resp.Service,
 	}, nil
 }
 
