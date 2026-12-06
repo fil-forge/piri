@@ -559,6 +559,8 @@ github.com/fil-forge/delegator v0.0.0-20260814010356-6b1794dbbab9 h1:3fJu3pXa3WB
 github.com/fil-forge/delegator v0.0.0-20260814010356-6b1794dbbab9/go.mod h1:ujU9zx+XbebCDsRJqO/2E1qV+c6RIybXbHLnQiCrRNM=
 github.com/fil-forge/filecoin-services/go v0.0.0-20261209094506-4bf7db097eec h1:lTMFnhvyGSVre14++ABR49Gjn7OK9IySByHAFSO9PEE=
 github.com/fil-forge/filecoin-services/go v0.0.0-20261209094506-4bf7db097eec/go.mod h1:ur5fRrG8v9twwwRFdX7lquGza4liT6x/xAFW7T4XVIc=
+github.com/fil-forge/go-fil-commp-hashhash v0.5.1-0.20261206184145-d38d034767f1 h1:ca+1UW/KDHyZCLrU3LuVZ+OzBijy6EGZJAp6uD1jzr4=
+github.com/fil-forge/go-fil-commp-hashhash v0.5.1-0.20261206184145-d38d034767f1/go.mod h1:b95KrlSthUUHBGXyLFA9vF8TtjS3kBZSlSX+GYRbYho=
 github.com/fil-forge/go-ipni-tools v0.0.0-20261023132922-7d9dcd4e2d96 h1:B8OWRhwKTKan3eIN5lXNd+FHylAuw6bmZpKb0XdJFGQ=
 github.com/fil-forge/go-ipni-tools v0.0.0-20261023132922-7d9dcd4e2d96/go.mod h1:8OPFqruFBs/9aiUY0tLCQZfxOdJTb1wYlCMxbQN0pj0=
 github.com/fil-forge/libforge v0.0.0-20261209094316-a8de1ab9bada h1:EsyehF0RDqnpbLckkfTNSpDPTW4sENLofbRGl5kISNs=
@@ -606,8 +608,6 @@ github.com/filecoin-project/go-f3 v0.8.14 h1:OoQ3AyEF9SKld8K0ykNBekIWIi+9AR0zFh4
 github.com/filecoin-project/go-f3 v0.8.14/go.mod h1:AHR9QP/aake9TVpYSKK+SdcaMLKSui/FDBJ+O6m2BA4=
 github.com/filecoin-project/go-fil-commcid v0.3.1 h1:4EfxpHSlvtkOqa9weG2Yt5kxFmPib2xU7Uc9Lbqk7fs=
 github.com/filecoin-project/go-fil-commcid v0.3.1/go.mod h1:z7Ssf8d7kspF9QRAVHDbZ+43JK4mkhbGH5lyph1TnKY=
-github.com/filecoin-project/go-fil-commp-hashhash v0.5.0 h1:af+t/IJEq5iUhkk3xY9duVar9QkBQU0mqMqpdeF1OJk=
-github.com/filecoin-project/go-fil-commp-hashhash v0.5.0/go.mod h1:PH/zp1sbBNSA7vIsrVFB5oxPBoZWGPpd5/emulOAX5s=
 github.com/filecoin-project/go-hamt-ipld v0.1.5 h1:uoXrKbCQZ49OHpsTCkrThPNelC4W3LPEk0OrS/ytIBM=
 github.com/filecoin-project/go-hamt-ipld v0.1.5/go.mod h1:6Is+ONR5Cd5R6XZoCse1CWaXZc0Hdb/JeX+EQCQzX24=
 github.com/filecoin-project/go-hamt-ipld/v2 v2.0.0 h1:b3UDemBYN2HNfk3KOXNuxgTTxlWi3xVvbQP0IT38fvM=
