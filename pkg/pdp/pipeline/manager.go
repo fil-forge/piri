@@ -11,10 +11,11 @@ import (
 	"github.com/fil-forge/piri/pkg/pdp/aggregation/manager"
 )
 
-// RootSubmitter buffers aggregate roots for on-chain submission, batching
-// them into PDPAddRoots tasks. A batch is submitted as soon as BatchSize
-// roots are buffered, and partial batches are flushed on the poll interval
-// (via the PDPAddRoots task's IAmBored).
+// RootSubmitter queues folded aggregate roots for on-chain submission,
+// batching them into PDPAddRoots tasks. The roots come from the pipeline rows
+// that carry them; Submit's arguments name them for the log. A batch is
+// submitted as soon as BatchSize roots are queued, and partial batches are
+// flushed on the poll interval (via the PDPAddRoots task's IAmBored).
 type RootSubmitter interface {
 	Submit(ctx context.Context, roots ...cid.Cid) error
 }
@@ -34,9 +35,10 @@ func NewSubmissionManager(db *harmonydb.DB, cfg manager.ConfigProvider, addRoots
 
 var _ RootSubmitter = (*SubmissionManager)(nil)
 
-// Submit buffers roots through flush's heal, which writes a submission row for
-// every root that still has pipeline rows. Inserting the roots directly could
-// put back a root that a heal already staged and retire already deleted.
+// Submit flushes the submission buffer. The roots are only logged: flush's
+// heal writes a submission row for every root that still has pipeline rows,
+// these included. Inserting them here could put back a root that a heal
+// already staged and retire already deleted.
 func (m *SubmissionManager) Submit(ctx context.Context, roots ...cid.Cid) error {
 	if len(roots) > 0 {
 		log.Infow("buffering aggregate roots for submission", "roots", roots)

@@ -132,8 +132,10 @@ func (t *AddRootsTask) retire(ctx context.Context, taskID harmonytask.TaskID, ro
 const lockRootSubmissions = `SELECT pg_advisory_xact_lock(hashtextextended('pdp_root_submissions', 0))`
 
 // healSubmissions re-creates submission rows lost between a fold and its
-// Submit call, from the pipeline rows that carry an aggregate_root. It takes
-// the lock retire holds: a heal that ran while retire's transaction was open
+// Submit call, from the pipeline rows that carry an aggregate_root, and frees
+// the rows of a PDPAddRoots task the engine has given up on (it deletes a task
+// after MaxFailures), so a later claim picks them up again. It takes the lock
+// retire holds: a heal that ran while retire's transaction was open
 // would read the pipeline rows retire is deleting and put back the submission
 // row retire deleted, leaving a root with no pieces.
 func healSubmissions(ctx context.Context, db *harmonydb.DB) error {
@@ -148,6 +150,17 @@ func healSubmissions(ctx context.Context, db *harmonydb.DB) error {
 			ON CONFLICT (root) DO NOTHING
 		`); err != nil {
 			return false, fmt.Errorf("healing submission rows: %w", err)
+		}
+		n, err := tx.Exec(`
+			UPDATE pdp_root_submissions SET add_task_id = NULL
+			WHERE add_task_id IS NOT NULL
+			  AND NOT EXISTS (SELECT 1 FROM harmony_task WHERE id = pdp_root_submissions.add_task_id)
+		`)
+		if err != nil {
+			return false, fmt.Errorf("reclaiming submission rows: %w", err)
+		}
+		if n > 0 {
+			log.Warnw("reclaimed submission rows from a PDPAddRoots task the engine gave up on", "rows", n)
 		}
 		return true, nil
 	}, harmonydb.OptionRetry())

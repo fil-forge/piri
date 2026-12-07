@@ -114,6 +114,34 @@ func TestSubmit_AfterRetireLeavesNoSubmission(t *testing.T) {
 	require.Empty(t, roots)
 }
 
+// TestHeal_FreesRowsOfGoneTasks: the heal puts rows claimed by a task the
+// engine has deleted back in the pool, and leaves a live task's rows claimed.
+func TestHeal_FreesRowsOfGoneTasks(t *testing.T) {
+	ctx := t.Context()
+	db := testutil.NewHarmonyDB(t)
+	_, err := db.Exec(ctx, `INSERT INTO harmony_task (id, posted_time, added_by, name) VALUES (7, now(), 1, 'PDPAddRoots')`)
+	require.NoError(t, err)
+	// Task 8 has no harmony_task row: the engine deleted it after MaxFailures.
+	_, err = db.Exec(ctx, `
+		INSERT INTO pdp_root_submissions (root, add_task_id)
+		VALUES ('any-live-task-root', 7), ('any-gone-task-root', 8)
+	`)
+	require.NoError(t, err)
+
+	require.NoError(t, healSubmissions(ctx, db))
+
+	var rows []struct {
+		Root      string `db:"root"`
+		AddTaskID *int64 `db:"add_task_id"`
+	}
+	require.NoError(t, db.Select(ctx, &rows, `SELECT root, add_task_id FROM pdp_root_submissions ORDER BY root`))
+	live := int64(7)
+	require.Equal(t, []struct {
+		Root      string `db:"root"`
+		AddTaskID *int64 `db:"add_task_id"`
+	}{{"any-gone-task-root", nil}, {"any-live-task-root", &live}}, rows)
+}
+
 // waitForBlocked waits until n statements in the test database are blocked
 // on a lock, or until done has a result.
 func waitForBlocked(t *testing.T, db *harmonydb.DB, n int, done chan error) {
@@ -131,9 +159,9 @@ func waitForBlocked(t *testing.T, db *harmonydb.DB, n int, done chan error) {
 	}, 10*time.Second, 20*time.Millisecond, "fewer than %d statements blocked on a lock", n)
 }
 
-// TestMigration12_DropsSubmissionsWithoutPieces: the 00000012 migration drops
+// TestMigration13_DropsSubmissionsWithoutPieces: the 00000013 migration drops
 // submission rows whose root has no pipeline rows and keeps the rest.
-func TestMigration12_DropsSubmissionsWithoutPieces(t *testing.T) {
+func TestMigration13_DropsSubmissionsWithoutPieces(t *testing.T) {
 	ctx := t.Context()
 	db := testutil.NewHarmonyDB(t)
 	kept := foldAll(t, db, insertPieceRows(t, db, []pieceRow{{seed: "any-blob", pieceSeed: "any-piece"}}))
@@ -146,7 +174,7 @@ func TestMigration12_DropsSubmissionsWithoutPieces(t *testing.T) {
 
 	// The test database already ran every migration; the DELETE re-runs
 	// safely. harmonydb only runs literal SQL, so EXECUTE runs the file.
-	migration, err := schema.FS.ReadFile("sql/00000012-drop-orphan-root-submissions.sql")
+	migration, err := schema.FS.ReadFile("sql/00000013-drop-orphan-root-submissions.sql")
 	require.NoError(t, err)
 	_, err = db.Exec(ctx, `CREATE FUNCTION run_sql(q text) RETURNS void LANGUAGE plpgsql AS $$ BEGIN EXECUTE q; END $$`)
 	require.NoError(t, err)
