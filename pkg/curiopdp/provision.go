@@ -54,7 +54,9 @@ type provisionParams struct {
 // Curio's own provisioning in web/api/webrpc/pdp.go.
 //
 // It also refuses to start when pdp.owner_address, the wallet and eth_keys
-// disagree (see checkPDPKey), instead of running with a stale key.
+// disagree (see checkPDPKey), instead of running with a stale key. The hook
+// runs after the task engine is built, so checkRegistryWorker makes the
+// eth_keys part of that check first.
 func provisionPDPState(p provisionParams) {
 	lc, db, wlt, owner, label := p.Lifecycle, p.DB, p.Wallet, p.Config.OwnerAddress, p.Label
 	var rotatingTo *common.Address
@@ -129,21 +131,32 @@ func checkPDPKey(owner common.Address, inKeystore bool, stored []string, rotatin
 	if !inKeystore {
 		return false, fmt.Errorf("pdp.owner_address %s has no key in the piri wallet; import it with 'piri wallet import'", owner.Hex())
 	}
+	if len(stored) == 0 {
+		return true, nil
+	}
+	return false, checkStoredPDPKeys(owner, stored, rotatingTo)
+}
+
+// checkStoredPDPKeys returns an error unless stored, the eth_keys role='pdp'
+// addresses, is empty or holds exactly owner (or rotatingTo). It needs only
+// the database and the config, so checkRegistryWorker runs it before the task
+// engine is built.
+func checkStoredPDPKeys(owner common.Address, stored []string, rotatingTo *common.Address) error {
 	switch len(stored) {
 	case 0:
-		return true, nil
+		return nil
 	case 1:
 	default:
-		return false, fmt.Errorf("eth_keys holds %d pdp keys (%s); Curio's tasks would send from any of them. Keep only pdp.owner_address %s",
+		return fmt.Errorf("eth_keys holds %d pdp keys (%s); Curio's tasks would send from any of them. Keep only pdp.owner_address %s",
 			len(stored), strings.Join(stored, ", "), owner.Hex())
 	}
 	key := common.HexToAddress(stored[0])
 	if key == owner {
-		return false, nil
+		return nil
 	}
 	if rotatingTo != nil && key == *rotatingTo {
-		return false, nil
+		return nil
 	}
-	return false, fmt.Errorf("eth_keys holds pdp key %s but pdp.owner_address is %s, so Curio's tasks and piri would send from different keys; set pdp.owner_address to %s, or, if 'piri init' generated this config, give init the wallet file of %s with --wallet-file",
+	return fmt.Errorf("eth_keys holds pdp key %s but pdp.owner_address is %s, so Curio's tasks and piri would send from different keys; set pdp.owner_address to %s, or, if 'piri init' generated this config, give init the wallet file of %s with --wallet-file",
 		key.Hex(), owner.Hex(), key.Hex(), key.Hex())
 }
