@@ -18,7 +18,11 @@ import (
 )
 
 func (p *PDPService) CreateProofSet(ctx context.Context) (res common.Hash, retErr error) {
-	log.Infow("creating proof set")
+	storageTermsID := "none"
+	if p.cfg.StorageTermsID != nil {
+		storageTermsID = p.cfg.StorageTermsID.Hex()
+	}
+	log.Infow("creating proof set", "storageTermsId", storageTermsID)
 	defer func() {
 		if retErr != nil {
 			log.Errorw("failed to create proof set", "error", retErr)
