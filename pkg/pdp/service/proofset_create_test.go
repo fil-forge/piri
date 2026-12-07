@@ -236,8 +236,7 @@ func TestCreateProofSetRefusesALegacySignatureForStorageTerms(t *testing.T) {
 	termsID := common.HexToHash("0x01")
 	svc := newCreateTestService(t, legacyOnlySigner{createTestSigner(t)}, &termsID)
 
-	// The service has no sender, so reaching the send step would panic.
-	_, err := svc.CreateProofSet(t.Context())
+	_, err := svc.createDataSetCall(t.Context(), createTestNonce)
 	require.ErrorContains(t, err, "the signing service predates storage terms")
 }
 
