@@ -29,7 +29,8 @@ import (
 
 func TestProofServiceSigner(t *testing.T) {
 	signerServiceID := testutil.RandomIssuer(t)
-	srv := mockSigningServiceServer(t, signerServiceID)
+	var created libforgesign.DataSetCreateArguments
+	srv := mockSigningServiceServer(t, signerServiceID, &created)
 
 	endpoint, err := url.Parse("http://test")
 	require.NoError(t, err)
@@ -56,6 +57,23 @@ func TestProofServiceSigner(t *testing.T) {
 			nil,
 		)
 		require.NoError(t, err)
+		require.Nil(t, created.StorageTermsID)
+	})
+
+	t.Run("pdp/sign/dataset/create with storage terms", func(t *testing.T) {
+		termsID := [32]byte{0x00, 0x46, 0xf3, 0xd4}
+		_, err := signingService.SignCreateDataSetWithStorageTerms(
+			t.Context(),
+			alice,
+			randomBigInt(),
+			common.HexToAddress("0x742d35Cc6634C0532925a3b844Bc9e7595f0bEb"),
+			nil,
+			termsID,
+			nil,
+		)
+		require.NoError(t, err)
+		require.NotNil(t, created.StorageTermsID)
+		require.Equal(t, termsID, created.StorageTermsID.Value)
 	})
 
 	t.Run("pdp/sign/dataset/delete", func(t *testing.T) {
@@ -96,7 +114,9 @@ func TestProofServiceSigner(t *testing.T) {
 	})
 }
 
-func mockSigningServiceServer(t *testing.T, id ucan.Issuer) *server.HTTPServer {
+// mockSigningServiceServer answers every signing command with a fixed
+// signature, and records the arguments of the last dataset/create in created.
+func mockSigningServiceServer(t *testing.T, id ucan.Issuer, created *libforgesign.DataSetCreateArguments) *server.HTTPServer {
 	mock := mockLibforgeSignature()
 	srv := server.NewHTTP(
 		id,
@@ -132,7 +152,8 @@ func mockSigningServiceServer(t *testing.T, id ucan.Issuer) *server.HTTPServer {
 	))
 
 	srv.Handle(libforgesign.DataSetCreate.Command, binding.NewHandler(
-		func(_ *binding.Request[*libforgesign.DataSetCreateArguments], res *binding.Response[*libforgesign.DataSetCreateOK]) error {
+		func(req *binding.Request[*libforgesign.DataSetCreateArguments], res *binding.Response[*libforgesign.DataSetCreateOK]) error {
+			*created = *req.Task().Arguments()
 			return res.SetSuccess(&mock)
 		},
 	))

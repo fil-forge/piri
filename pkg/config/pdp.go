@@ -40,6 +40,7 @@ type PDPServiceConfig struct {
 	ChainID        string               `mapstructure:"chain_id" validate:"required" flag:"chain-id" toml:"chain_id,omitempty"`
 	PayerAddress   string               `mapstructure:"payer_address" validate:"required" flag:"payer-address" toml:"payer_address,omitempty"`
 	PayeeAddress   string               `mapstructure:"payee_address" flag:"payee-address" toml:"payee_address,omitempty"`
+	StorageTermsID string               `mapstructure:"storage_terms_id" flag:"storage-terms-id" toml:"storage_terms_id,omitempty"`
 	Piece          PieceConfig          `mapstructure:"piece" toml:"piece,omitempty"`
 	Aggregation    AggregationConfig    `mapstructure:"aggregation" toml:"aggregation,omitempty"`
 	Gas            GasConfig            `mapstructure:"gas" toml:"gas,omitempty"`
@@ -133,6 +134,15 @@ func (c PDPServiceConfig) ToAppConfig() (app.PDPServiceConfig, error) {
 		}
 	}
 
+	var storageTermsID *common.Hash
+	if c.StorageTermsID != "" {
+		id, err := ParseStorageTermsID(c.StorageTermsID)
+		if err != nil {
+			return app.PDPServiceConfig{}, fmt.Errorf("invalid pdp.storage_terms_id: %w", err)
+		}
+		storageTermsID = &id
+	}
+
 	pieceCfg, err := c.Piece.ToAppConfig()
 	if err != nil {
 		return app.PDPServiceConfig{}, fmt.Errorf("converting piece config: %w", err)
@@ -156,13 +166,35 @@ func (c PDPServiceConfig) ToAppConfig() (app.PDPServiceConfig, error) {
 			Payments:         common.HexToAddress(c.Contracts.Payments),
 			USDFCToken:       common.HexToAddress(c.Contracts.USDFCToken),
 		},
-		ChainID:      chainID,
-		PayerAddress: common.HexToAddress(c.PayerAddress),
-		PayeeAddress: payee,
-		Piece:        pieceCfg,
-		Aggregation:  aggregationCfg,
-		Gas:          c.Gas.ToAppConfig(),
+		ChainID:        chainID,
+		PayerAddress:   common.HexToAddress(c.PayerAddress),
+		PayeeAddress:   payee,
+		StorageTermsID: storageTermsID,
+		Piece:          pieceCfg,
+		Aggregation:    aggregationCfg,
+		Gas:            c.Gas.ToAppConfig(),
 	}, nil
+}
+
+// ParseStorageTermsID parses an FWSS storage terms ID: 0x followed by exactly
+// 64 hex digits. Leading zero digits are part of the ID, so a shorter value is
+// refused instead of padded, and the all-zero ID is accepted as record zero.
+func ParseStorageTermsID(s string) (common.Hash, error) {
+	digits, ok := strings.CutPrefix(s, "0x")
+	if !ok {
+		digits, ok = strings.CutPrefix(s, "0X")
+	}
+	if !ok {
+		return common.Hash{}, fmt.Errorf("%q does not start with 0x", s)
+	}
+	if len(digits) != 2*common.HashLength {
+		return common.Hash{}, fmt.Errorf("%q has %d hex digits, want %d", s, len(digits), 2*common.HashLength)
+	}
+	b, err := hex.DecodeString(digits)
+	if err != nil {
+		return common.Hash{}, fmt.Errorf("%q is not hex: %w", s, err)
+	}
+	return common.BytesToHash(b), nil
 }
 
 // SigningServiceConfig configures the signing service for PDP operations

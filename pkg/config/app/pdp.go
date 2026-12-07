@@ -43,6 +43,11 @@ type PDPServiceConfig struct {
 	// written to the provider registry when the node first registers, and
 	// defaults to OwnerAddress.
 	PayeeAddress common.Address
+	// StorageTermsID selects the FWSS storage terms record a new data set is
+	// created under. Nil creates data sets with the legacy CreateDataSet
+	// payload. An all-zero ID is an explicit choice of record zero and uses
+	// the storage terms payload.
+	StorageTermsID *common.Hash
 	// Piece bounds the size of a single piece this node will accept
 	Piece PieceConfig
 	// Aggregation contains aggregation manager configuration

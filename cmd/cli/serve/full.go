@@ -262,6 +262,13 @@ func init() {
 	cobra.CheckErr(viper.BindPFlag("pdp.payer_address", FullCmd.Flags().Lookup("payer-address")))
 
 	FullCmd.Flags().String(
+		"storage-terms-id",
+		"",
+		"FWSS storage terms ID (0x and 64 hex digits) that new proof sets are created under. Unset creates them under the legacy USDFC terms",
+	)
+	cobra.CheckErr(viper.BindPFlag("pdp.storage_terms_id", FullCmd.Flags().Lookup("storage-terms-id")))
+
+	FullCmd.Flags().String(
 		"contract-address",
 		"",
 		"The ethereum address of the PDP Contract",

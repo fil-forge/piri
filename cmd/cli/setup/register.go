@@ -200,6 +200,9 @@ type baseConfigValues struct {
 	chainID                 string
 	payerAddress            string
 	payeeAddress            string
+	// storageTermsID is the FWSS storage terms ID the proof set is created
+	// under; empty means the legacy terms. Only a base config sets it.
+	storageTermsID          string
 	indexingServiceDID      string
 	indexingServiceURL      string
 	egressTrackerServiceDID string
@@ -241,9 +244,10 @@ type basePDPConfig struct {
 		Payments         string `toml:"payments"`
 		USDFCToken       string `toml:"usdfc_token"`
 	} `toml:"contracts"`
-	ChainID      string `toml:"chain_id"`
-	PayerAddress string `toml:"payer_address"`
-	PayeeAddress string `toml:"payee_address"`
+	ChainID        string `toml:"chain_id"`
+	PayerAddress   string `toml:"payer_address"`
+	PayeeAddress   string `toml:"payee_address"`
+	StorageTermsID string `toml:"storage_terms_id"`
 }
 
 type baseUCANConfig struct {
@@ -287,6 +291,14 @@ func loadBaseConfig(path string) (*baseConfigValues, error) {
 		return nil, fmt.Errorf("validating base config telemetry: %w", err)
 	}
 
+	// Init creates the proof set under this ID, so a malformed one has to fail
+	// before anything happens on chain.
+	if cfg.PDP.StorageTermsID != "" {
+		if _, err := config.ParseStorageTermsID(cfg.PDP.StorageTermsID); err != nil {
+			return nil, fmt.Errorf("invalid pdp.storage_terms_id in base config: %w", err)
+		}
+	}
+
 	uploadServiceDID := did.Undef
 	if cfg.UCAN.Services.Upload.DID != "" {
 		uploadServiceDID, err = did.Parse(cfg.UCAN.Services.Upload.DID)
@@ -310,6 +322,7 @@ func loadBaseConfig(path string) (*baseConfigValues, error) {
 		chainID:                 cfg.PDP.ChainID,
 		payerAddress:            cfg.PDP.PayerAddress,
 		payeeAddress:            cfg.PDP.PayeeAddress,
+		storageTermsID:          cfg.PDP.StorageTermsID,
 		indexingServiceDID:      cfg.UCAN.Services.Indexer.DID,
 		indexingServiceURL:      cfg.UCAN.Services.Indexer.URL,
 		egressTrackerServiceDID: cfg.UCAN.Services.EgressTracker.DID,
@@ -1116,10 +1129,11 @@ func initPDPServiceConfig(flags *initFlags, owner common.Address) config.PDPServ
 			Payments:         flags.baseConfig.paymentsAddress,
 			USDFCToken:       flags.baseConfig.usdfcAddress,
 		},
-		ChainID:      flags.baseConfig.chainID,
-		PayerAddress: flags.baseConfig.payerAddress,
-		PayeeAddress: flags.payeeAddress,
-		Aggregation:  config.DefaultAggregationConfig(),
+		ChainID:        flags.baseConfig.chainID,
+		PayerAddress:   flags.baseConfig.payerAddress,
+		PayeeAddress:   flags.payeeAddress,
+		StorageTermsID: flags.baseConfig.storageTermsID,
+		Aggregation:    config.DefaultAggregationConfig(),
 	}
 }
 

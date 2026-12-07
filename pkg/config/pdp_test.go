@@ -123,6 +123,41 @@ func TestPDPServiceConfig_ToAppConfig(t *testing.T) {
 			require.ErrorContains(t, err, "pdp.payee_address")
 		})
 	}
+
+	t.Run("leaves the storage terms ID absent when unset", func(t *testing.T) {
+		got, err := validConfig().ToAppConfig()
+		require.NoError(t, err)
+		assert.Nil(t, got.StorageTermsID)
+	})
+
+	for name, id := range map[string]string{
+		"all zero":          "0x0000000000000000000000000000000000000000000000000000000000000000",
+		"leading zero byte": "0x0046f3d4aabbccddeeff00112233445566778899aabbccddeeff001122aac587",
+	} {
+		t.Run("carries an explicit "+name+" storage terms ID through", func(t *testing.T) {
+			cfg := validConfig()
+			cfg.StorageTermsID = id
+			got, err := cfg.ToAppConfig()
+			require.NoError(t, err)
+			require.NotNil(t, got.StorageTermsID)
+			assert.Equal(t, id, got.StorageTermsID.Hex())
+		})
+	}
+
+	for name, id := range map[string]string{
+		"no 0x prefix":   "0046f3d4aabbccddeeff00112233445566778899aabbccddeeff001122aac587",
+		"31 bytes":       "0x46f3d4aabbccddeeff00112233445566778899aabbccddeeff001122aac587",
+		"33 bytes":       "0x000046f3d4aabbccddeeff00112233445566778899aabbccddeeff001122aac587",
+		"short zero":     "0x0",
+		"non-hex digits": "0xzz46f3d4aabbccddeeff00112233445566778899aabbccddeeff001122aac587",
+	} {
+		t.Run("rejects a storage terms ID with "+name, func(t *testing.T) {
+			cfg := validConfig()
+			cfg.StorageTermsID = id
+			_, err := cfg.ToAppConfig()
+			require.ErrorContains(t, err, "invalid pdp.storage_terms_id")
+		})
+	}
 }
 
 // TestCommpConfig_Delay pins the three states of the delay: absent is the

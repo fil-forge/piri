@@ -8,6 +8,7 @@ PDP (Provable Data Possession) service configuration.
 | `pdp.payee_address` | `pdp.owner_address` | `PIRI_PDP_PAYEE_ADDRESS` | No |
 | `pdp.lotus_endpoint` | - | `PIRI_PDP_LOTUS_ENDPOINT` | No |
 | `pdp.lotus_auth_token` | - | `PIRI_PDP_LOTUS_AUTH_TOKEN` | No |
+| `pdp.storage_terms_id` | - | `PIRI_PDP_STORAGE_TERMS_ID` | No |
 
 ## Fields
 
@@ -29,6 +30,28 @@ Bearer token for a Lotus node or hosted RPC provider that requires
 authentication. Store the raw token; Piri prepends `Bearer ` when it sends the
 `Authorization` header. Leave it unset for endpoints that need no auth.
 
+### `storage_terms_id`
+
+The FWSS storage terms record that new proof sets are created under. A terms
+record fixes the token a data set pays in, its decimals and its price, and a
+data set keeps the terms it was created with. Write it as `0x` followed by
+exactly 64 hex digits, leading zeros included; Piri refuses to start with any
+other form. `0x` and 64 zeros selects record zero, the USDFC terms, through
+the storage terms payload.
+
+Leave it unset to create proof sets the way Piri always has, which FWSS also
+treats as record zero. Changing it does not affect a proof set that already
+exists.
+
+The signing service must support storage terms. Before it sends the create
+transaction, Piri checks that the signature it got back covers the terms ID,
+and fails with an error saying the signing service predates storage terms if
+it does not. The record must also be registered and enabled on the FWSS
+contract, or the transaction reverts.
+
+`piri init` reads it from `--base-config` and writes it into the generated
+config. `piri serve` also takes it as `--storage-terms-id`.
+
 ## TOML
 
 ```toml
@@ -37,6 +60,7 @@ owner_address = "0x1234..."
 payee_address = "0x5678..."
 lotus_endpoint = "wss://lotus.example.com/rpc/v1"
 lotus_auth_token = "YOUR_TOKEN_HERE"
+storage_terms_id = "0x0000000000000000000000000000000000000000000000000000000000000000"
 ```
 
 ### [piece](piece.md)
