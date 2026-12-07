@@ -13,8 +13,8 @@ require (
 	github.com/fil-forge/delegator v0.0.0-20260814010356-6b1794dbbab9
 	github.com/fil-forge/filecoin-services/go v0.0.0-20260507172456-36ebe4467390
 	github.com/fil-forge/go-ipni-tools v0.0.0-20261023132922-7d9dcd4e2d96
-	github.com/fil-forge/libforge v0.0.0-20261123132321-e3267015aa44
-	github.com/fil-forge/piri-signing-service v0.0.0-20260801143551-d7c06ad1d899
+	github.com/fil-forge/libforge v0.0.0-20261205101015-39b7b09d7a70
+	github.com/fil-forge/piri-signing-service v0.0.0-20261127170344-01eb571f5cfd
 	github.com/fil-forge/ucantone v0.0.0-20261123131543-0ef2b25abb66
 	github.com/filecoin-project/curio v1.29.4
 	github.com/filecoin-project/go-address v1.2.0
@@ -207,6 +207,7 @@ require (
 	github.com/klauspost/crc32 v1.3.0 // indirect
 	github.com/kr/pretty v0.3.1 // indirect
 	github.com/kr/text v0.2.0 // indirect
+	github.com/labstack/echo/v4 v4.13.4 // indirect
 	github.com/leodido/go-urn v1.5.0 // indirect
 	github.com/libp2p/go-buffer-pool v0.1.0 // indirect
 	github.com/libp2p/go-flow-metrics v0.3.0 // indirect
