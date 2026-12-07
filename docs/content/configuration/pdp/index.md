@@ -60,7 +60,8 @@ owner_address = "0x1234..."
 payee_address = "0x5678..."
 lotus_endpoint = "wss://lotus.example.com/rpc/v1"
 lotus_auth_token = "YOUR_TOKEN_HERE"
-storage_terms_id = "0x0000000000000000000000000000000000000000000000000000000000000000"
+# Optional. Leave unset to create data sets without storage terms.
+# storage_terms_id = "0x<64 hex digits>"
 ```
 
 ### [piece](piece.md)
