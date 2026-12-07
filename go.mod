@@ -11,10 +11,10 @@ require (
 	github.com/ethereum/go-ethereum v1.17.10
 	github.com/exaring/otelpgx v0.13.0
 	github.com/fil-forge/delegator v0.0.0-20260814010356-6b1794dbbab9
-	github.com/fil-forge/filecoin-services/go v0.0.0-20260507172456-36ebe4467390
+	github.com/fil-forge/filecoin-services/go v0.0.0-20261207074124-485c3f4d4704
 	github.com/fil-forge/go-ipni-tools v0.0.0-20261023132922-7d9dcd4e2d96
-	github.com/fil-forge/libforge v0.0.0-20261205101015-39b7b09d7a70
-	github.com/fil-forge/piri-signing-service v0.0.0-20261127170344-01eb571f5cfd
+	github.com/fil-forge/libforge v0.0.0-20261207081842-301e17c6dcb5
+	github.com/fil-forge/piri-signing-service v0.0.0-20261207082242-8af3978be824
 	github.com/fil-forge/ucantone v0.0.0-20261123131543-0ef2b25abb66
 	github.com/filecoin-project/curio v1.29.4
 	github.com/filecoin-project/go-address v1.2.0
@@ -207,7 +207,6 @@ require (
 	github.com/klauspost/crc32 v1.3.0 // indirect
 	github.com/kr/pretty v0.3.1 // indirect
 	github.com/kr/text v0.2.0 // indirect
-	github.com/labstack/echo/v4 v4.13.4 // indirect
 	github.com/leodido/go-urn v1.5.0 // indirect
 	github.com/libp2p/go-buffer-pool v0.1.0 // indirect
 	github.com/libp2p/go-flow-metrics v0.3.0 // indirect
