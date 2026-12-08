@@ -93,15 +93,15 @@ func NewBlobReleaseHandler(deps ReleaseDeps) server.Route {
 		// invocation rooted at the space, or by the failed /stripe/accept of
 		// the stripe the claim was made for. The node verifies it rather
 		// than trusting the upload service's word that the claim is to go.
-		acceptedBy, err := validateReleaseCause(req.Context(), deps.Resolver, req, args)
+		failed, err := validateReleaseCause(req.Context(), deps.Resolver, req, args)
 		if err != nil {
 			return rsp.SetFailure(err)
 		}
 
 		if err := Release(req.Context(), deps, &ReleaseRequest{
-			Space:      args.Space,
-			Digest:     args.Digest,
-			AcceptedBy: acceptedBy,
+			Space:        args.Space,
+			Digest:       args.Digest,
+			FailedStripe: failed,
 		}); err != nil {
 			var named errors.Named
 			if errors.As(err, &named) {
@@ -124,8 +124,8 @@ func NewBlobReleaseHandler(deps ReleaseDeps) server.Route {
 // metadata, lists it.
 //
 // A /stripe/accept must have failed, as [validateFailedStripe] checks. It
-// justifies releasing only a claim one of the /blob/accept tasks it names
-// made, and those are returned for [Release] to check against the claim.
+// justifies releasing only a claim made for that stripe, and what identifies
+// such a claim is returned for [Release] to check against the claim.
 //
 // An envelope missing from the container or a task of another command fails
 // with UnknownCause; every other failure is InvalidCause.
@@ -134,7 +134,7 @@ func validateReleaseCause(
 	resolver did.Resolver,
 	req *binding.Request[*blob.ReleaseArguments],
 	args *blob.ReleaseArguments,
-) ([]cid.Cid, error) {
+) (*FailedStripe, error) {
 	// args.Cause links the removal task, so match on the task link, not the
 	// invocation envelope link.
 	var cause ucan.Invocation
@@ -165,11 +165,11 @@ func validateReleaseCause(
 			)
 		}
 	case stripeAcceptCommand:
-		acceptedBy, err := validateFailedStripe(ctx, resolver, req, cause, args)
+		failed, err := validateFailedStripe(ctx, resolver, req, cause, args)
 		if err != nil {
 			return nil, errors.New(blob.InvalidCauseErrorName, "%s", err)
 		}
-		return acceptedBy, nil
+		return failed, nil
 	case stripe.Remove.Command:
 		if err := checkStripeRecord(req.Invocation().MetadataBytes(), cause, args.Digest); err != nil {
 			return nil, errors.New(blob.InvalidCauseErrorName, "%s", err)
@@ -212,23 +212,37 @@ const (
 
 var stripeAcceptCommand = command.MustParse("/stripe/accept")
 
+// FailedStripe identifies the claims a stripe that failed leaves on a node.
+type FailedStripe struct {
+	// Add is the space's `/stripe/add` task. The allocation behind a claim
+	// made for the stripe names it as its cause.
+	Add cid.Cid
+	// Accepts are the `/blob/accept` tasks of the stripe's slots. One of
+	// them made a claim that was made for the stripe.
+	Accepts []cid.Cid
+}
+
 // validateFailedStripe checks that cause, a /stripe/accept task, shows the
-// stripe it was to complete in args.Space failed, and returns the
-// /blob/accept tasks it names, one for each slot of the stripe.
+// stripe it was to complete in args.Space failed, and returns what
+// identifies the claims made for that stripe.
 //
 // The space removes nothing here: a stripe that failed was never stored. What
 // ties the release to the space is the claim, which the node made for a put
-// into an allocation whose cause is the space's /stripe/add. That the stripe
-// failed is the upload service's to say, so the task and its failure receipt
-// must both be signed by the issuer of the release. The task's time bounds
-// are not checked: its receipt shows that it ran.
+// into an allocation whose cause is the space's /stripe/add. The request
+// carries that /stripe/add, which must be the space's own: without it, the
+// upload service could name the accept of any blob as a slot of a stripe.
+// That the stripe failed is the upload service's to say, so the
+// /stripe/accept and its failure receipt must both be signed by the issuer
+// of the release. Neither task is checked against the time now: the
+// /stripe/add is validated as it stood when it was sent, and the receipt of
+// the /stripe/accept shows that it ran.
 func validateFailedStripe(
 	ctx context.Context,
 	resolver did.Resolver,
 	req *binding.Request[*blob.ReleaseArguments],
 	cause ucan.Invocation,
 	args *blob.ReleaseArguments,
-) ([]cid.Cid, error) {
+) (*FailedStripe, error) {
 	issuer := req.Invocation().Issuer()
 	if cause.Issuer() != issuer {
 		return nil, fmt.Errorf("%s is issued by %s, not the issuer of the release %s", stripeAcceptCommand, cause.Issuer(), issuer)
@@ -274,7 +288,36 @@ func validateFailedStripe(
 	if len(accepts) == 0 {
 		return nil, fmt.Errorf("%s names no %s task", stripeAcceptCommand, blob.Accept.Command)
 	}
-	return accepts, nil
+
+	var add ucan.Invocation
+	for _, inv := range req.Metadata().Invocations() {
+		if inv.Command() != stripe.Add.Command {
+			continue
+		}
+		if add != nil {
+			return nil, fmt.Errorf("the request holds more than one %s", stripe.Add.Command)
+		}
+		add = inv
+	}
+	if add == nil {
+		return nil, fmt.Errorf("%s not in the request", stripe.Add.Command)
+	}
+	if add.Task().Subject() != args.Space {
+		return nil, fmt.Errorf("%s subject %s is not space %s", stripe.Add.Command, add.Task().Subject(), args.Space)
+	}
+	// The add expired long before its stripe failed. It is validated at a
+	// moment it was sent for: the last second before its own expiry.
+	options := []validator.Option{
+		validator.WithProofResolver(validator.ProofsFromContainer(req.Metadata())),
+		validator.WithDIDResolver(resolver),
+	}
+	if exp := add.Expiration(); exp != nil {
+		options = append(options, validator.WithValidationTime(*exp-1))
+	}
+	if err := validator.ValidateInvocation(ctx, add, options...); err != nil {
+		return nil, fmt.Errorf("%s not authorized: %w", stripe.Add.Command, err)
+	}
+	return &FailedStripe{Add: add.Task().Link(), Accepts: accepts}, nil
 }
 
 // awaitedTasks reads a decoded list of promises of a task's success, and
@@ -356,10 +399,10 @@ func checkStripeRecord(meta []byte, cause ucan.Invocation, digest multihash.Mult
 type ReleaseRequest struct {
 	Space  did.DID
 	Digest multihash.Multihash
-	// AcceptedBy, when set, limits the release to a claim that one of these
-	// `/blob/accept` tasks made. A claim another task made is refused with
-	// InvalidCause, and a blob the space has not accepted is left as it is.
-	AcceptedBy []cid.Cid
+	// FailedStripe, when set, limits the release to a claim made for that
+	// stripe. Any other claim is refused with InvalidCause, and a blob the
+	// space has not accepted is left as it is.
+	FailedStripe *FailedStripe
 }
 
 // Release releases a space's claim on an accepted blob: it deletes the
@@ -402,17 +445,36 @@ func Release(ctx context.Context, deps ReleaseDeps, req *ReleaseRequest) (err er
 			return fmt.Errorf("getting acceptance: %w", err)
 		}
 		accepted := err == nil
-		if len(req.AcceptedBy) > 0 {
+		if failed := req.FailedStripe; failed != nil {
 			// A stripe that failed drops only what was accepted for it. An
 			// allocation that was never accepted is dropped by a reject.
 			if !accepted {
 				log.Infow("no claim to release for the failed stripe")
 				return nil
 			}
-			if !slices.Contains(req.AcceptedBy, acc.Cause) {
+			if !slices.Contains(failed.Accepts, acc.Cause) {
 				return errors.New(blob.InvalidCauseErrorName,
 					"the claim on %s was accepted by %s, which the cause does not name",
 					digestutil.Format(req.Digest), acc.Cause)
+			}
+			// The accept was of a put into an allocation, and the allocation
+			// says what the space asked for.
+			if acc.Allocation == nil {
+				return errors.New(blob.InvalidCauseErrorName,
+					"the claim on %s does not say which allocation it accepted", digestutil.Format(req.Digest))
+			}
+			alloc, err := deps.Allocations.GetByTask(ctx, *acc.Allocation)
+			if errors.Is(err, store.ErrNotFound) {
+				return errors.New(blob.InvalidCauseErrorName,
+					"the allocation behind the claim on %s is gone", digestutil.Format(req.Digest))
+			} else if err != nil {
+				log.Errorw("getting the allocation behind the claim", "error", err)
+				return fmt.Errorf("getting the allocation behind the claim: %w", err)
+			}
+			if alloc.Cause != failed.Add {
+				return errors.New(blob.InvalidCauseErrorName,
+					"the claim on %s was allocated for %s, not the %s in the request",
+					digestutil.Format(req.Digest), alloc.Cause, stripe.Add.Command)
 			}
 		}
 		if accepted && acc.Site.Defined() {
