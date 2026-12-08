@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/BurntSushi/toml"
+	"github.com/ethereum/go-ethereum/common"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -84,6 +85,44 @@ func TestPDPServiceConfig_ToAppConfig(t *testing.T) {
 		require.NoError(t, err)
 		assert.Empty(t, got.LotusAuthToken)
 	})
+
+	t.Run("payee defaults to the owner address", func(t *testing.T) {
+		got, err := validConfig().ToAppConfig()
+		require.NoError(t, err)
+		assert.Equal(t, got.OwnerAddress, got.PayeeAddress)
+	})
+
+	t.Run("carries an explicit payee through", func(t *testing.T) {
+		cfg := validConfig()
+		cfg.PayeeAddress = "0x00000000000000000000000000000000000000bb"
+		got, err := cfg.ToAppConfig()
+		require.NoError(t, err)
+		assert.Equal(t, common.HexToAddress("0x00000000000000000000000000000000000000bb"), got.PayeeAddress)
+	})
+
+	t.Run("accepts a checksummed payee", func(t *testing.T) {
+		cfg := validConfig()
+		cfg.PayeeAddress = "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed"
+		got, err := cfg.ToAppConfig()
+		require.NoError(t, err)
+		assert.Equal(t, common.HexToAddress("0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed"), got.PayeeAddress)
+	})
+
+	for _, payee := range []string{
+		"not-an-address",
+		"0x0000000000000000000000000000000000000000",
+		// no 0x prefix
+		"00000000000000000000000000000000000000bb",
+		// one letter's case flipped from the valid checksum above
+		"0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAeD",
+	} {
+		t.Run("rejects payee "+payee, func(t *testing.T) {
+			cfg := validConfig()
+			cfg.PayeeAddress = payee
+			_, err := cfg.ToAppConfig()
+			require.ErrorContains(t, err, "pdp.payee_address")
+		})
+	}
 }
 
 // TestCommpConfig_Delay pins the three states of the delay: absent is the

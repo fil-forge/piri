@@ -207,6 +207,13 @@ func init() {
 	cobra.CheckErr(viper.BindPFlag("pdp.owner_address", FullCmd.Flags().Lookup("owner-address")))
 
 	FullCmd.Flags().String(
+		"payee-address",
+		"",
+		"The ethereum address that receives this node's storage payments (default: the owner address). Applies only when the node first registers",
+	)
+	cobra.CheckErr(viper.BindPFlag("pdp.payee_address", FullCmd.Flags().Lookup("payee-address")))
+
+	FullCmd.Flags().String(
 		"verifier-address",
 		"",
 		"[Advanced] PDP Verifier contract address. Only change if you know what you're doing. Use --network flag to set proper defaults.",

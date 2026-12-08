@@ -95,6 +95,7 @@ variable "instances" {
   type = map(object({
     subdomain           = string
     operator_email      = string
+    payee_address       = optional(string, "")
     service_pem_content = optional(string, "")
     wallet_hex_content  = optional(string, "")
     instance_type       = optional(string)
