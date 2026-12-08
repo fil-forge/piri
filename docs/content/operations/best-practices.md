@@ -97,6 +97,8 @@ ExecStart=/usr/local/bin/piri serve --config=/etc/piri/config.toml
 WantedBy=multi-user.target
 ```
 
+After a worker rotation, this unit needs the new worker's wallet file and `--payee-address`; see [Move the Worker to a New Key](rotate-worker.md#deployments-that-run-piri-init-on-start).
+
 ## Tune your Kernel
 
 Many kernel defaults are not suited for running a performant Piri node. Below is a set of recommendations for tuning your node for optimal performance when operating on the Forge network.
