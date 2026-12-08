@@ -63,8 +63,8 @@ func TestGetProviderStatusReportsRegistryRoles(t *testing.T) {
 
 	status, err := service.GetProviderStatus(context.Background())
 	require.NoError(t, err)
-	require.Equal(t, local, status.Address)
-	require.Equal(t, worker, status.Worker)
+	require.Equal(t, local, status.Owner)
+	require.Equal(t, worker, status.RegisteredWorker)
 	require.Equal(t, payee, status.Payee)
 }
 

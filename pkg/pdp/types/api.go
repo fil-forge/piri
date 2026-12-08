@@ -168,12 +168,14 @@ type RegisterProviderResults struct {
 type GetProviderStatusResults struct {
 	// ID of provider (0 if not registered)
 	ID uint64
-	// address this node sends PDP messages from (pdp.owner_address)
-	Address common.Address
+	// address this node sends PDP messages from (pdp.owner_address).
+	// Registration also makes it the payee unless pdp.payee_address names
+	// another address.
+	Owner common.Address
 	// worker the registry holds for the provider: the address allowed to
-	// submit its PDP messages. It differs from Address when the worker was
+	// submit its PDP messages. It differs from Owner when the worker was
 	// rotated on chain and this node still runs the previous key.
-	Worker common.Address
+	RegisteredWorker common.Address
 	// payee the registry holds for the provider: the address it is paid to
 	Payee common.Address
 	// True if the provider is registered in the registry

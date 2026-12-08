@@ -21,8 +21,8 @@ func (p *PDPHandler) handleGetProviderStatus(c *echo.Context) error {
 
 	resp := httpapi.GetProviderStatusResponse{
 		ID:                 result.ID,
-		Address:            result.Address.Hex(),
-		Worker:             result.Worker.Hex(),
+		Address:            result.Owner.Hex(),
+		Worker:             result.RegisteredWorker.Hex(),
 		Payee:              result.Payee.Hex(),
 		IsRegistered:       result.IsRegistered,
 		IsActive:           result.IsActive,
