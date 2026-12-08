@@ -45,7 +45,6 @@ piri serve [flags]
 | `--lotus-url <url>` | WebSocket URL for Lotus node | |
 | `--owner-address <address>` | Ethereum address to submit PDP proofs with (must be in piri wallet) | |
 | `--payee-address <address>` | Ethereum address that receives storage payments; used only when the node first registers | `--owner-address` |
-| `--storage-terms-id <id>` | FWSS storage terms ID new proof sets are created under; see [`pdp.storage_terms_id`](../../configuration/pdp/index.md#storage_terms_id) | |
 
 ## Example
 

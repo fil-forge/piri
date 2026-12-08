@@ -50,7 +50,7 @@ it does not. The record must also be registered and enabled on the FWSS
 contract, or the transaction reverts.
 
 `piri init` reads it from `--base-config` and writes it into the generated
-config. `piri serve` also takes it as `--storage-terms-id`.
+config.
 
 ## TOML
 
