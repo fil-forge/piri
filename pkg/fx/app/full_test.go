@@ -3,11 +3,16 @@ package app_test
 import (
 	"testing"
 
+	"github.com/filecoin-project/curio/harmony/harmonydb"
+	"github.com/filecoin-project/curio/lib/ethchain"
+	"github.com/filecoin-project/curio/tasks/message"
 	"go.uber.org/fx"
 
 	"github.com/fil-forge/piri/pkg/config/app"
+	"github.com/fil-forge/piri/pkg/curiopdp"
 	fxapp "github.com/fil-forge/piri/pkg/fx/app"
 	"github.com/fil-forge/piri/pkg/internal/testutil"
+	"github.com/fil-forge/piri/pkg/wallet"
 	"github.com/stretchr/testify/require"
 )
 
@@ -90,4 +95,26 @@ func TestInitModule_ValidateApp(t *testing.T) {
 			require.NoError(t, err)
 		})
 	}
+}
+
+// TestRotationModule_ValidateApp ensures the graph `piri wallet rotate-worker`
+// runs with is complete, with the rotation target it supplies and the values
+// it populates.
+func TestRotationModule_ValidateApp(t *testing.T) {
+	cfg := testutil.NewTestConfig(t, storageVariants["filesystem stores"])
+
+	var (
+		db     *harmonydb.DB
+		eth    ethchain.EthClient
+		sender *message.SenderETH
+		wlt    *wallet.LocalWallet
+	)
+	err := fx.ValidateApp(
+		fx.NopLogger,
+		fxapp.RotationModule(cfg),
+		fx.Supply(&curiopdp.RotationTarget{}),
+		fx.Populate(&db, &eth, &sender, &wlt),
+	)
+
+	require.NoError(t, err)
 }

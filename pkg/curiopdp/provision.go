@@ -129,7 +129,7 @@ func provisionPDPState(p provisionParams) {
 // finished.
 func checkPDPKey(owner common.Address, inKeystore bool, stored []string, rotatingTo *common.Address) (insert bool, err error) {
 	if !inKeystore {
-		return false, fmt.Errorf("pdp.owner_address %s has no key in the piri wallet; import it with 'piri wallet import'", owner.Hex())
+		return false, fmt.Errorf("pdp.owner_address %s has no key in the piri wallet; import it with 'piri wallet import', or, if 'piri wallet rotate-worker' was interrupted, run it again", owner.Hex())
 	}
 	if len(stored) == 0 {
 		return true, nil
@@ -157,6 +157,6 @@ func checkStoredPDPKeys(owner common.Address, stored []string, rotatingTo *commo
 	if rotatingTo != nil && key == *rotatingTo {
 		return nil
 	}
-	return fmt.Errorf("eth_keys holds pdp key %s but pdp.owner_address is %s, so Curio's tasks and piri would send from different keys; set pdp.owner_address to %s, or, if 'piri init' generated this config, give init the wallet file of %s with --wallet-file",
+	return fmt.Errorf("eth_keys holds pdp key %s but pdp.owner_address is %s, so Curio's tasks and piri would send from different keys; if 'piri wallet rotate-worker' was interrupted, run it again to finish. If the rotation finished and 'piri init' regenerated this config, give init the wallet file of %s with --wallet-file and the old wallet with --payee-address. Otherwise set pdp.owner_address to %s",
 		key.Hex(), owner.Hex(), key.Hex(), key.Hex())
 }

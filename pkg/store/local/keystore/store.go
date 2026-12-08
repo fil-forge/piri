@@ -29,6 +29,9 @@ type KeyStore interface {
 	Has(context.Context, string) (bool, error)
 	// List returns a slice of keys in the store
 	List(context.Context) ([]KeyInfo, error)
+	// Delete removes the named key. Deleting a key that is not stored is not
+	// an error.
+	Delete(context.Context, string) error
 }
 
 type keyStore struct {
@@ -61,6 +64,13 @@ func (k *keyStore) Has(ctx context.Context, s string) (bool, error) {
 		return false, fmt.Errorf("getting key (%s): %w", s, err)
 	}
 	return has, nil
+}
+
+func (k *keyStore) Delete(ctx context.Context, s string) error {
+	if err := k.ds.Delete(ctx, datastore.NewKey(s)); err != nil {
+		return fmt.Errorf("deleting key (%s): %w", s, err)
+	}
+	return nil
 }
 
 func (k *keyStore) List(ctx context.Context) ([]KeyInfo, error) {
