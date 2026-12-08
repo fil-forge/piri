@@ -490,6 +490,19 @@ insecure = true
 	require.ErrorContains(t, err, "endpoint")
 }
 
+// Init creates the proof set under the base config's storage terms ID, so a
+// malformed ID fails before anything happens on chain.
+func TestBaseConfigRejectsMalformedStorageTermsID(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "base-config.toml")
+	require.NoError(t, os.WriteFile(path, []byte(`
+[pdp]
+storage_terms_id = "0x46f3d4"
+`), 0o600))
+
+	_, err := loadBaseConfig(path)
+	require.ErrorContains(t, err, "invalid pdp.storage_terms_id")
+}
+
 func TestWriteFileAtomic(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "piri-config.toml")
