@@ -553,8 +553,8 @@ github.com/felixge/httpsnoop v1.1.0 h1:3YtUj32ZZkqZtt3sZZsClsymw/QDuVfpNhoA31zeO
 github.com/felixge/httpsnoop v1.1.0/go.mod h1:Zqxgdd+1Rkcz8euOqdr7lqgCRJztwr5hp9vDSi5UZCE=
 github.com/ferranbt/fastssz v0.1.4 h1:OCDB+dYDEQDvAgtAGnTSidK1Pe2tW3nFV40XyMkTeDY=
 github.com/ferranbt/fastssz v0.1.4/go.mod h1:Ea3+oeoRGGLGm5shYAeDgu6PGUlcvQhE2fILyD9+tGg=
-github.com/fil-forge/curio v1.29.5-0.20261204001207-23eef6965ca5 h1:yKIIIoqFFc6IhspAYZWuEKQqOf9OT0hWQSbND7HrqNQ=
-github.com/fil-forge/curio v1.29.5-0.20261204001207-23eef6965ca5/go.mod h1:fR7P0GySYO01iYNyaX6yxCxlUMo+nkJXyIZVlQzbUjY=
+github.com/fil-forge/curio v1.29.5-0.20261208102206-775ad9f630e2 h1:ybg7XZwTQIG/EUmvIDRVYMM9T+NODdYuMlSAeump6OA=
+github.com/fil-forge/curio v1.29.5-0.20261208102206-775ad9f630e2/go.mod h1:fR7P0GySYO01iYNyaX6yxCxlUMo+nkJXyIZVlQzbUjY=
 github.com/fil-forge/delegator v0.0.0-20260814010356-6b1794dbbab9 h1:3fJu3pXa3WBAjfWpFynu0o+Av8FQeELrd1yW58hMdFI=
 github.com/fil-forge/delegator v0.0.0-20260814010356-6b1794dbbab9/go.mod h1:ujU9zx+XbebCDsRJqO/2E1qV+c6RIybXbHLnQiCrRNM=
 github.com/fil-forge/filecoin-services/go v0.0.0-20261207074124-485c3f4d4704 h1:OQkPv3l5eo91n/Zt5lVQYPUiKHEKvgsmaudz3kY82D0=
