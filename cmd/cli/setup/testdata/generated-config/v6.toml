@@ -1,4 +1,4 @@
-config_version = 5
+config_version = 6
 network = "fixture"
 
 [identity]
@@ -53,7 +53,7 @@ network = "fixture"
         retries = 50
         retry_delay = "10s"
     [pdp.aggregation.aggregator]
-      min_aggregate_size = 134217728
+      min_aggregate_size = 8388608
       [pdp.aggregation.aggregator.job_queue]
         workers = 4
         retries = 50

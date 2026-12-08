@@ -48,10 +48,12 @@ func TestAppend(t *testing.T) {
 		// total padded size of pieces left in no aggregate (still buffered)
 		expectedLeftoverSize uint64
 		expectedAggCount     int
-		// minAggregate overrides the fold threshold; zero uses the default
-		// (128 MiB), which every case below the "configurable threshold"
-		// group relies on.
+		// minAggregate is the fold threshold; zero means 128 MiB, which
+		// every case above the "configurable threshold" group relies on.
 		minAggregate uint64
+		// shippedDefault folds with the zero Policy, which reads
+		// DefaultMinAggregateSize, instead of minAggregate.
+		shippedDefault bool
 	}{
 		//
 		// generally happy path
@@ -200,29 +202,58 @@ func TestAppend(t *testing.T) {
 		//
 		{
 			name: "Lowered threshold splits what the default would buffer",
-			// Two 32 MB pieces pad to 64 MB each. Under the 128 MiB default
-			// this is exactly one aggregate; at 64 MiB each piece crosses
-			// the threshold on its own.
+			// Two 32 MB pieces pad to 64 MB each. At 128 MiB this is exactly
+			// one aggregate; at 64 MiB each piece crosses the threshold on
+			// its own.
 			pieceSizes:           []int64{32 * MB, 32 * MB},
 			minAggregate:         64 * MB,
 			expectedLeftoverSize: 0,
 			expectedAggCount:     2,
 		},
 		{
-			name: "Raised threshold keeps buffering what the default would flush",
-			// Same input as the default-threshold case that yields one
-			// aggregate; at 512 MiB the 128 MB of padded data stays buffered.
+			name: "Raised threshold keeps buffering what 128 MiB would flush",
+			// Same input as the 128 MiB case that yields one aggregate; at
+			// 512 MiB the 128 MB of padded data stays buffered.
 			pieceSizes:           []int64{32 * MB, 32 * MB},
 			minAggregate:         512 * MB,
 			expectedLeftoverSize: 128 * MB,
 			expectedAggCount:     0,
 		},
 		{
-			name: "Raised threshold merges pieces the default would split",
-			// Four 32 MB pieces pad to 256 MB total: two aggregates at the
-			// 128 MiB default, one at 256 MiB.
+			name: "Raised threshold merges pieces 128 MiB would split",
+			// Four 32 MB pieces pad to 256 MB total: two aggregates at
+			// 128 MiB, one at 256 MiB.
 			pieceSizes:           []int64{32 * MB, 32 * MB, 32 * MB, 32 * MB},
 			minAggregate:         256 * MB,
+			expectedLeftoverSize: 0,
+			expectedAggCount:     1,
+		},
+		//
+		// shipped default (8 MiB)
+		//
+		{
+			name: "Default: an 8 MB blob is a piece of its own",
+			// 8 MB unpadded pads to 16 MB, which is over the threshold.
+			pieceSizes:           []int64{8 * MB, 8 * MB},
+			shippedDefault:       true,
+			expectedLeftoverSize: 0,
+			expectedAggCount:     2,
+		},
+		{
+			name: "Default: small blobs pool until they reach 8 MB",
+			// Each 1 MB blob pads to 2 MB: four make one aggregate and the
+			// fifth waits for more.
+			pieceSizes:           []int64{1 * MB, 1 * MB, 1 * MB, 1 * MB, 1 * MB},
+			shippedDefault:       true,
+			expectedLeftoverSize: 2 * MB,
+			expectedAggCount:     1,
+		},
+		{
+			name: "Default: a blob that pads to exactly 8 MB flushes with the buffer",
+			// 5 MB pads to 8 MB, which is not over the threshold, so it joins
+			// the buffered 1 MB blob and the two leave as one aggregate.
+			pieceSizes:           []int64{1 * MB, 5 * MB},
+			shippedDefault:       true,
 			expectedLeftoverSize: 0,
 			expectedAggCount:     1,
 		},
@@ -241,9 +272,13 @@ func TestAppend(t *testing.T) {
 			}
 
 			// Call the function under test
-			policy := aggregator.Policy{}
-			if tc.minAggregate != 0 {
-				policy = aggregator.NewPolicy(func() uint64 { return tc.minAggregate })
+			threshold := tc.minAggregate
+			if threshold == 0 {
+				threshold = 128 * MB
+			}
+			policy := aggregator.NewPolicy(func() uint64 { return threshold })
+			if tc.shippedDefault {
+				policy = aggregator.Policy{}
 			}
 
 			aggregates, err := aggregator.Append(pieces, policy)
