@@ -566,8 +566,8 @@ func (c *Client) GetProviderStatus(ctx context.Context) (types.GetProviderStatus
 
 	return types.GetProviderStatusResults{
 		ID:                 resp.ID,
-		Address:            common.HexToAddress(resp.Address),
-		Worker:             common.HexToAddress(resp.Worker),
+		Owner:              common.HexToAddress(resp.Address),
+		RegisteredWorker:   common.HexToAddress(resp.Worker),
 		Payee:              common.HexToAddress(resp.Payee),
 		IsRegistered:       resp.IsRegistered,
 		IsActive:           resp.IsActive,
