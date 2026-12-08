@@ -86,6 +86,7 @@ func SetContractAddresses(cfg app.PDPServiceConfig) {
 		FWSService:      cfg.Contracts.Service,
 		ServiceRegistry: cfg.Contracts.ProviderRegistry,
 		USDFC:           cfg.Contracts.USDFCToken,
+		Payments:        cfg.Contracts.Payments,
 	})
 }
 
