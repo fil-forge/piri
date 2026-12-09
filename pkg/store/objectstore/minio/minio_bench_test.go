@@ -297,12 +297,8 @@ func BenchmarkConcurrentGet(b *testing.B) {
 func createBenchStore(b *testing.B) *Store {
 	b.Helper()
 
-	if minioEndpoint == "" {
-		b.Skip("MinIO endpoint not available - run TestMain first")
-	}
-
 	bucketName := uniqueBucketName(b.Name())
-	store, err := New(minioEndpoint, bucketName, minio.Options{
+	store, err := New(minioEndpoint(b), bucketName, minio.Options{
 		Creds:  credentials.NewStaticV4("minioadmin", "minioadmin", ""),
 		Secure: false,
 	})

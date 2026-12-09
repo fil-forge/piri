@@ -71,6 +71,7 @@ func init() {
 	// above are.
 	cobra.CheckErr(viper.BindEnv("telemetry.environment", "PIRI_TELEMETRY_ENVIRONMENT"))
 	cobra.CheckErr(viper.BindEnv("server.pprof_address", "PIRI_SERVER_PPROF_ADDRESS"))
+	cobra.CheckErr(viper.BindEnv("pdp.piece.max_concurrent_uploads", "PIRI_PDP_PIECE_MAX_CONCURRENT_UPLOADS"))
 
 	FullCmd.Flags().String(
 		"network",

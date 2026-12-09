@@ -61,6 +61,12 @@ type PieceConfig struct {
 	// is smaller: a 268435456 (256 MiB) padded limit admits raw blobs up to
 	// 266338304 bytes. Zero means the default.
 	MaxPaddedSize uint64 `mapstructure:"max_padded_size" toml:"max_padded_size,omitempty"`
+	// MaxConcurrentUploads is how many piece uploads the node receives at
+	// once. An upload past it is refused with 503 Service Unavailable and a
+	// Retry-After header. Each upload holds memory until it ends, so this
+	// bounds what uploads cost: about 16 MiB each for a piece over 16 MiB
+	// sent to an S3 store. Zero means the default, 64.
+	MaxConcurrentUploads int `mapstructure:"max_concurrent_uploads" toml:"max_concurrent_uploads,omitempty"`
 }
 
 func (p PieceConfig) ToAppConfig() (app.PieceConfig, error) {
@@ -71,7 +77,10 @@ func (p PieceConfig) ToAppConfig() (app.PieceConfig, error) {
 	if err := piecesize.ValidatePaddedSize(maxPadded); err != nil {
 		return app.PieceConfig{}, fmt.Errorf("invalid pdp.piece.max_padded_size: %w", err)
 	}
-	return app.PieceConfig{MaxPaddedSize: maxPadded}, nil
+	if p.MaxConcurrentUploads < 0 {
+		return app.PieceConfig{}, fmt.Errorf("invalid pdp.piece.max_concurrent_uploads: must not be negative, got %d", p.MaxConcurrentUploads)
+	}
+	return app.PieceConfig{MaxPaddedSize: maxPadded, MaxConcurrentUploads: p.MaxConcurrentUploads}, nil
 }
 
 func (c PDPServiceConfig) Validate() error {

@@ -8,6 +8,7 @@ import (
 	logging "github.com/ipfs/go-log/v2"
 	echojwt "github.com/labstack/echo-jwt/v5"
 	"github.com/labstack/echo/v5"
+	"go.opentelemetry.io/otel"
 
 	"github.com/fil-forge/piri/pkg/config/app"
 	"github.com/fil-forge/piri/pkg/pdp/piecesize"
@@ -27,11 +28,20 @@ type PDPHandler struct {
 	Service       *service.PDPService
 	jwtMiddleware echo.MiddlewareFunc
 	pieceSize     piecesize.Policy
+	uploads       *uploadLimiter
 }
 
-func NewPDPHandler(service *service.PDPService, identity app.IdentityConfig, pieceSize piecesize.Policy) (*PDPHandler, error) {
+func NewPDPHandler(service *service.PDPService, identity app.IdentityConfig, pieceSize piecesize.Policy, pdpConfig app.PDPServiceConfig) (*PDPHandler, error) {
 	if identity.Issuer == nil {
 		return nil, fmt.Errorf("missing identity signer for jwt auth")
+	}
+	maxUploads := pdpConfig.Piece.MaxConcurrentUploads
+	if maxUploads == 0 {
+		maxUploads = DefaultMaxConcurrentUploads
+	}
+	uploads, err := newUploadLimiter(maxUploads, otel.GetMeterProvider().Meter("github.com/fil-forge/piri/pkg/pdp/httpapi/server"))
+	if err != nil {
+		return nil, err
 	}
 	jwtMiddleware := echojwt.WithConfig(echojwt.Config{
 		SigningKey:    identity.Issuer.PublicKey(),
@@ -42,6 +52,7 @@ func NewPDPHandler(service *service.PDPService, identity app.IdentityConfig, pie
 		Service:       service,
 		jwtMiddleware: jwtMiddleware,
 		pieceSize:     pieceSize,
+		uploads:       uploads,
 	}, nil
 }
 
@@ -92,7 +103,7 @@ func (p *PDPHandler) RegisterRoutes(e *echo.Echo) {
 
 	// /pdp/piece
 	authenticated.POST(PiecePrefix, p.handlePreparePiece)
-	pdpGroup.PUT(path.Join(PiecePrefix, "/upload/:uploadUUID"), p.handlePieceUpload, p.limitUploadBody)
+	pdpGroup.PUT(path.Join(PiecePrefix, "/upload/:uploadUUID"), p.handlePieceUpload, p.limitUploadBody, p.uploads.middleware)
 	authenticated.GET(PiecePrefix, p.handleFindPiece)
 
 	// /pdp/provider

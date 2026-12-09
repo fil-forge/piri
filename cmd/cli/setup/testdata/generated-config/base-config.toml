@@ -64,6 +64,7 @@ usdfc_token = "0x6789012345678901234567890123456789012345"
 
 [pdp.piece]
 max_padded_size = 2048
+max_concurrent_uploads = 32
 
 [pdp.aggregation.commp]
 delay = "37m"

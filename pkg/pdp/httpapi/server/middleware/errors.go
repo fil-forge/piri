@@ -33,6 +33,7 @@ var typeErrorStatusMap = map[types.Kind]int{
 	types.KindUnauthorized:    http.StatusUnauthorized,
 	types.KindConflict:        http.StatusConflict,
 	types.KindPayloadTooLarge: http.StatusRequestEntityTooLarge,
+	types.KindUnavailable:     http.StatusServiceUnavailable,
 }
 
 // HandleError converts any error to an HTTP response

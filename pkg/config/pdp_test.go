@@ -50,6 +50,17 @@ func TestPieceConfig_ToAppConfig(t *testing.T) {
 			assert.Contains(t, err.Error(), tc.wantErr)
 		})
 	}
+
+	t.Run("passes max concurrent uploads through", func(t *testing.T) {
+		got, err := PieceConfig{MaxConcurrentUploads: 8}.ToAppConfig()
+		require.NoError(t, err)
+		assert.Equal(t, 8, got.MaxConcurrentUploads)
+	})
+
+	t.Run("rejects negative max concurrent uploads", func(t *testing.T) {
+		_, err := PieceConfig{MaxConcurrentUploads: -1}.ToAppConfig()
+		assert.ErrorContains(t, err, "pdp.piece.max_concurrent_uploads")
+	})
 }
 
 func TestPDPServiceConfig_ToAppConfig(t *testing.T) {

@@ -62,6 +62,10 @@ type PieceConfig struct {
 	// piece may occupy, in bytes; always a power of two. Zero means the
 	// default, so the zero value is usable.
 	MaxPaddedSize uint64
+	// MaxConcurrentUploads is how many piece uploads the node receives at
+	// once; an upload past it is refused with 503 and Retry-After. Zero means
+	// the default.
+	MaxConcurrentUploads int
 }
 
 // GasConfig configures per-message-type gas fee limits.
