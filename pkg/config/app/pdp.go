@@ -20,7 +20,7 @@ type ContractAddresses struct {
 	Service          common.Address
 	ServiceView      common.Address
 	Payments         common.Address
-	USDFCToken       common.Address
+	PaymentToken     common.Address
 }
 
 type PDPServiceConfig struct {

@@ -196,7 +196,7 @@ type baseConfigValues struct {
 	serviceAddress          string
 	serviceViewAddress      string
 	paymentsAddress         string
-	usdfcAddress            string
+	paymentTokenAddress     string
 	chainID                 string
 	payerAddress            string
 	payeeAddress            string
@@ -242,7 +242,9 @@ type basePDPConfig struct {
 		Service          string `toml:"service"`
 		ServiceView      string `toml:"service_view"`
 		Payments         string `toml:"payments"`
-		USDFCToken       string `toml:"usdfc_token"`
+		PaymentToken     string `toml:"payment_token"`
+		// Deprecated alias of payment_token.
+		USDFCToken string `toml:"usdfc_token"`
 	} `toml:"contracts"`
 	ChainID        string `toml:"chain_id"`
 	PayerAddress   string `toml:"payer_address"`
@@ -299,6 +301,11 @@ func loadBaseConfig(path string) (*baseConfigValues, error) {
 		}
 	}
 
+	paymentToken, err := config.ResolvePaymentToken(cfg.PDP.Contracts.PaymentToken, cfg.PDP.Contracts.USDFCToken)
+	if err != nil {
+		return nil, fmt.Errorf("invalid base config: %w", err)
+	}
+
 	uploadServiceDID := did.Undef
 	if cfg.UCAN.Services.Upload.DID != "" {
 		uploadServiceDID, err = did.Parse(cfg.UCAN.Services.Upload.DID)
@@ -318,7 +325,7 @@ func loadBaseConfig(path string) (*baseConfigValues, error) {
 		serviceAddress:          cfg.PDP.Contracts.Service,
 		serviceViewAddress:      cfg.PDP.Contracts.ServiceView,
 		paymentsAddress:         cfg.PDP.Contracts.Payments,
-		usdfcAddress:            cfg.PDP.Contracts.USDFCToken,
+		paymentTokenAddress:     paymentToken,
 		chainID:                 cfg.PDP.ChainID,
 		payerAddress:            cfg.PDP.PayerAddress,
 		payeeAddress:            cfg.PDP.PayeeAddress,
@@ -427,7 +434,7 @@ func loadPresets(cmd *cobra.Command) (presets.Network, *baseConfigValues, error)
 		serviceAddress:          preset.SmartContracts.Service.String(),
 		serviceViewAddress:      preset.SmartContracts.ServiceView.String(),
 		paymentsAddress:         preset.SmartContracts.Payments.String(),
-		usdfcAddress:            preset.SmartContracts.USDFCToken.String(),
+		paymentTokenAddress:     preset.SmartContracts.PaymentToken.String(),
 		chainID:                 preset.SmartContracts.ChainID.String(),
 		payerAddress:            preset.SmartContracts.PayerAddress.String(),
 		indexingServiceDID:      indexingServiceDID,
@@ -1127,7 +1134,7 @@ func initPDPServiceConfig(flags *initFlags, owner common.Address) config.PDPServ
 			Service:          flags.baseConfig.serviceAddress,
 			ServiceView:      flags.baseConfig.serviceViewAddress,
 			Payments:         flags.baseConfig.paymentsAddress,
-			USDFCToken:       flags.baseConfig.usdfcAddress,
+			PaymentToken:     flags.baseConfig.paymentTokenAddress,
 		},
 		ChainID:        flags.baseConfig.chainID,
 		PayerAddress:   flags.baseConfig.payerAddress,

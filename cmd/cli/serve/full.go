@@ -71,6 +71,9 @@ func init() {
 	// above are.
 	cobra.CheckErr(viper.BindEnv("telemetry.environment", "PIRI_TELEMETRY_ENVIRONMENT"))
 	cobra.CheckErr(viper.BindEnv("server.pprof_address", "PIRI_SERVER_PPROF_ADDRESS"))
+	cobra.CheckErr(viper.BindEnv("pdp.contracts.payment_token", "PIRI_PDP_CONTRACTS_PAYMENT_TOKEN"))
+	// Deprecated alias of pdp.contracts.payment_token.
+	cobra.CheckErr(viper.BindEnv("pdp.contracts.usdfc_token", "PIRI_PDP_CONTRACTS_USDFC_TOKEN"))
 
 	FullCmd.Flags().String(
 		"network",
@@ -345,7 +348,13 @@ func loadPresets() error {
 	viper.SetDefault("pdp.contracts.service", preset.SmartContracts.Service.String())
 	viper.SetDefault("pdp.contracts.service_view", preset.SmartContracts.ServiceView.String())
 	viper.SetDefault("pdp.contracts.payments", preset.SmartContracts.Payments.String())
-	viper.SetDefault("pdp.contracts.usdfc_token", preset.SmartContracts.USDFCToken.String())
+	// A node that still sets the deprecated usdfc_token gets no preset
+	// payment_token, so the two keys cannot disagree only because one of them
+	// holds the preset. usdfc_token has no default, so IsSet means the
+	// operator set it.
+	if !viper.IsSet("pdp.contracts.usdfc_token") {
+		viper.SetDefault("pdp.contracts.payment_token", preset.SmartContracts.PaymentToken.String())
+	}
 	viper.SetDefault("pdp.chain_id", preset.SmartContracts.ChainID.String())
 	viper.SetDefault("pdp.payer_address", preset.SmartContracts.PayerAddress.String())
 

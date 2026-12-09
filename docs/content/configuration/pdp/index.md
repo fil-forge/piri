@@ -9,6 +9,7 @@ PDP (Provable Data Possession) service configuration.
 | `pdp.lotus_endpoint` | - | `PIRI_PDP_LOTUS_ENDPOINT` | No |
 | `pdp.lotus_auth_token` | - | `PIRI_PDP_LOTUS_AUTH_TOKEN` | No |
 | `pdp.storage_terms_id` | - | `PIRI_PDP_STORAGE_TERMS_ID` | No |
+| `pdp.contracts.payment_token` | network preset | `PIRI_PDP_CONTRACTS_PAYMENT_TOKEN` | No |
 
 ## Fields
 
@@ -38,6 +39,18 @@ data set keeps the terms it was created with. Write it as `0x` followed by
 exactly 64 hex digits, leading zeros included; Piri refuses to start with any
 other form. `0x` and 64 zeros selects record zero, the USDFC terms, through
 the storage terms payload.
+
+### `contracts.payment_token`
+
+Address of the ERC-20 token this node is paid in. Piri settles only the Filecoin
+Pay rails that pay this node in this token, and advertises it as the payment
+token when the node registers with the provider registry. Set it to the token
+of the storage terms in `storage_terms_id`. A `--network` preset supplies the
+USDFC address of that network.
+
+`pdp.contracts.usdfc_token` and `PIRI_PDP_CONTRACTS_USDFC_TOKEN` are deprecated
+names of this key. Piri still reads them and logs a warning. It refuses to
+start when `payment_token` and `usdfc_token` name different addresses.
 
 Leave it unset to create proof sets the way Piri always has, which FWSS also
 treats as record zero. Changing it does not affect a proof set that already
@@ -123,6 +136,7 @@ verifier = "0x..."
 provider_registry = "0x..."
 service = "0x..."
 service_view = "0x..."
+payment_token = "0x..."
 ```
 
 </details>

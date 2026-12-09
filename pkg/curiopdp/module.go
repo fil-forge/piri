@@ -85,8 +85,9 @@ func SetContractAddresses(cfg app.PDPServiceConfig) {
 		PDPVerifier:     cfg.Contracts.Verifier,
 		FWSService:      cfg.Contracts.Service,
 		ServiceRegistry: cfg.Contracts.ProviderRegistry,
-		USDFC:           cfg.Contracts.USDFCToken,
-		Payments:        cfg.Contracts.Payments,
+		// Curio settles only the rails paid in this token.
+		USDFC:    cfg.Contracts.PaymentToken,
+		Payments: cfg.Contracts.Payments,
 	})
 }
 
