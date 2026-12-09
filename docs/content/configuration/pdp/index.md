@@ -9,6 +9,7 @@ PDP (Provable Data Possession) service configuration.
 | `pdp.lotus_endpoint` | - | `PIRI_PDP_LOTUS_ENDPOINT` | No |
 | `pdp.lotus_auth_token` | - | `PIRI_PDP_LOTUS_AUTH_TOKEN` | No |
 | `pdp.storage_terms_id` | - | `PIRI_PDP_STORAGE_TERMS_ID` | No |
+| `pdp.contracts.payment_token` | network preset | `PIRI_PDP_CONTRACTS_PAYMENT_TOKEN` | No |
 
 ## Fields
 
@@ -51,6 +52,14 @@ contract, or the transaction reverts.
 
 `piri init` reads it from `--base-config` and writes it into the generated
 config.
+
+### `contracts.payment_token`
+
+Address of the ERC-20 token this node is paid in. Piri settles only the Filecoin
+Pay rails that pay this node in this token, and advertises it as the payment
+token when the node registers with the provider registry. Set it to the token
+of the storage terms in `storage_terms_id`. A `--network` preset supplies the
+USDFC address of that network.
 
 ## TOML
 
@@ -123,6 +132,7 @@ verifier = "0x..."
 provider_registry = "0x..."
 service = "0x..."
 service_view = "0x..."
+payment_token = "0x..."
 ```
 
 </details>

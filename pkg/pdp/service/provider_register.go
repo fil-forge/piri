@@ -33,7 +33,7 @@ func (p *PDPService) RegisterProvider(ctx context.Context, params types.Register
 	}
 
 	// Build the on-chain PDP offering. The registry stores it as advertised
-	// provider metadata; no contract reads it. The payment token is the USDFC
+	// provider metadata; no contract reads it. The payment token is the
 	// token the service pays in.
 	offering := contract.PDPOfferingData{
 		ServiceURL:               p.endpoint.String(),
@@ -44,7 +44,7 @@ func (p *PDPService) RegisterProvider(ctx context.Context, params types.Register
 		StoragePricePerTibPerDay: big.NewInt(1),
 		MinProvingPeriodInEpochs: big.NewInt(1),
 		Location:                 "earth",
-		PaymentTokenAddress:      p.cfg.Contracts.USDFCToken,
+		PaymentTokenAddress:      p.cfg.Contracts.PaymentToken,
 	}
 
 	// An unset payee means this node's own address.

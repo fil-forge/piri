@@ -2,6 +2,7 @@ package config
 
 import (
 	"bytes"
+	"strings"
 	"testing"
 	"time"
 
@@ -212,5 +213,38 @@ func TestCommpConfig_Delay(t *testing.T) {
 		buf.Reset()
 		require.NoError(t, toml.NewEncoder(&buf).Encode(absent))
 		assert.NotContains(t, buf.String(), "delay")
+	})
+}
+
+func TestResolvePaymentToken(t *testing.T) {
+	const (
+		token      = "0x00000000000000000000000000000000000000Aa"
+		otherToken = "0x00000000000000000000000000000000000000bb"
+	)
+	testCases := []struct {
+		desc                 string
+		paymentToken         string
+		deprecatedUSDFCToken string
+		want                 string
+	}{
+		{"only payment_token is set", token, "", token},
+		{"only the deprecated usdfc_token is set", "", token, token},
+		{"both keys name the same address in different case", token, strings.ToLower(token), token},
+		{"neither key is set", "", "", ""},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.desc, func(t *testing.T) {
+			got, err := ContractAddresses{
+				PaymentToken:         tc.paymentToken,
+				DeprecatedUSDFCToken: tc.deprecatedUSDFCToken,
+			}.ResolvePaymentToken()
+			require.NoError(t, err)
+			require.Equal(t, tc.want, got)
+		})
+	}
+
+	t.Run("both keys name different addresses", func(t *testing.T) {
+		_, err := ContractAddresses{PaymentToken: token, DeprecatedUSDFCToken: otherToken}.ResolvePaymentToken()
+		require.ErrorContains(t, err, "name different tokens")
 	})
 }

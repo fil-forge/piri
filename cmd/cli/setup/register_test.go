@@ -44,7 +44,7 @@ func setupViperDefaults(t *testing.T) {
 	viper.Set("pdp.contracts.service", "0x3456789012345678901234567890123456789012")
 	viper.Set("pdp.contracts.service_view", "0x4567890123456789012345678901234567891234")
 	viper.Set("pdp.contracts.payments", "0x5678901234567890123456789012345678901234")
-	viper.Set("pdp.contracts.usdfc_token", "0x6789012345678901234567890123456789012345")
+	viper.Set("pdp.contracts.payment_token", "0x6789012345678901234567890123456789012345")
 	viper.Set("pdp.chain_id", "314159")
 	viper.Set("pdp.payer_address", "0x7890123456789012345678901234567890123456")
 
@@ -79,7 +79,7 @@ func TestGenerateConfig(t *testing.T) {
 				serviceAddress:          "0x3456789012345678901234567890123456789012",
 				serviceViewAddress:      "0x4567890123456789012345678901234567891234",
 				paymentsAddress:         "0x5678901234567890123456789012345678901234",
-				usdfcAddress:            "0x6789012345678901234567890123456789012345",
+				paymentTokenAddress:     "0x6789012345678901234567890123456789012345",
 				chainID:                 "314159",
 				payerAddress:            "0x7890123456789012345678901234567890123456",
 				indexingServiceDID:      "did:key:indexer",
@@ -988,4 +988,32 @@ func TestParseAndValidateFlags_RequireExistingProofSet(t *testing.T) {
 
 	require.False(t, parse(t).requireExistingProofSet)
 	require.True(t, parse(t, "--require-existing-proof-set").requireExistingProofSet)
+}
+
+// Base configs written before the rename set the deprecated usdfc_token; init
+// reads it as payment_token, and refuses a base config whose two keys
+// disagree.
+func TestLoadBaseConfigPaymentToken(t *testing.T) {
+	fixture, err := os.ReadFile(filepath.Join("testdata", "generated-config", "base-config.toml"))
+	require.NoError(t, err)
+	const fixtureLine = `payment_token = "0x6789012345678901234567890123456789012345"`
+	require.Contains(t, string(fixture), fixtureLine)
+	const otherToken = "0xCaBab4e06A411c374d7BCFC8DF0f84D87f5c0d13"
+
+	writeBaseConfig := func(t *testing.T, replacement string) string {
+		path := filepath.Join(t.TempDir(), "base-config.toml")
+		require.NoError(t, os.WriteFile(path, []byte(strings.Replace(string(fixture), fixtureLine, replacement, 1)), 0o600))
+		return path
+	}
+
+	t.Run("deprecated usdfc_token alone sets the payment token", func(t *testing.T) {
+		values, err := loadBaseConfig(writeBaseConfig(t, `usdfc_token = "`+otherToken+`"`))
+		require.NoError(t, err)
+		require.Equal(t, otherToken, values.paymentTokenAddress)
+	})
+
+	t.Run("payment_token and usdfc_token that disagree are refused", func(t *testing.T) {
+		_, err := loadBaseConfig(writeBaseConfig(t, fixtureLine+"\nusdfc_token = \""+otherToken+`"`))
+		require.ErrorContains(t, err, "name different tokens")
+	})
 }

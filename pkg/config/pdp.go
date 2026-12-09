@@ -28,7 +28,50 @@ type ContractAddresses struct {
 	Service          string `mapstructure:"service" validate:"required" flag:"service-address" toml:"service,omitempty"`
 	ServiceView      string `mapstructure:"service_view" validate:"required" flag:"service-view-address" toml:"service_view,omitempty"`
 	Payments         string `mapstructure:"payments" flag:"payments-address" toml:"payments,omitempty"`
-	USDFCToken       string `mapstructure:"usdfc_token" flag:"usdfc-token-address" toml:"usdfc_token,omitempty"`
+	// PaymentToken is the ERC-20 token this node is paid in. Curio settles the
+	// Filecoin Pay rails in this token, and registration advertises it.
+	PaymentToken string `mapstructure:"payment_token" flag:"payment-token-address" toml:"payment_token,omitempty"`
+	// DeprecatedUSDFCToken is the name payment_token had before it was
+	// renamed. Configs written by older inits still set it; ResolvePaymentToken
+	// folds it into PaymentToken.
+	DeprecatedUSDFCToken string `mapstructure:"usdfc_token" toml:"usdfc_token,omitempty"`
+}
+
+// ResolvePaymentToken returns the payment token address from
+// pdp.contracts.payment_token and its deprecated alias
+// pdp.contracts.usdfc_token. It logs a warning when the alias is set, and
+// fails when both keys are set to different addresses.
+func (c ContractAddresses) ResolvePaymentToken() (string, error) {
+	return ResolvePaymentToken(c.PaymentToken, c.DeprecatedUSDFCToken)
+}
+
+// ResolvePaymentToken is ContractAddresses.ResolvePaymentToken for callers that
+// read the two keys some other way, such as init's base config.
+func ResolvePaymentToken(paymentToken, deprecatedUSDFCToken string) (string, error) {
+	if deprecatedUSDFCToken == "" {
+		return paymentToken, nil
+	}
+	if paymentToken != "" && !sameAddress(paymentToken, deprecatedUSDFCToken) {
+		return "", fmt.Errorf(
+			"pdp.contracts.payment_token (%s) and its deprecated alias pdp.contracts.usdfc_token (%s) name different tokens; remove usdfc_token",
+			paymentToken, deprecatedUSDFCToken)
+	}
+	log.Warnw("pdp.contracts.usdfc_token is deprecated; rename it to pdp.contracts.payment_token",
+		"usdfc_token", deprecatedUSDFCToken)
+	if paymentToken != "" {
+		return paymentToken, nil
+	}
+	return deprecatedUSDFCToken, nil
+}
+
+// sameAddress reports whether a and b spell the same address, ignoring case.
+// Strings that are not addresses compare as written, so the invalid value
+// reaches the address check that reports it.
+func sameAddress(a, b string) bool {
+	if common.IsHexAddress(a) && common.IsHexAddress(b) {
+		return common.HexToAddress(a) == common.HexToAddress(b)
+	}
+	return a == b
 }
 
 type PDPServiceConfig struct {
@@ -112,8 +155,12 @@ func (c PDPServiceConfig) ToAppConfig() (app.PDPServiceConfig, error) {
 		return app.PDPServiceConfig{}, fmt.Errorf("invalid payments address: %s", c.Contracts.Payments)
 	}
 
-	if c.Contracts.USDFCToken != "" && !common.IsHexAddress(c.Contracts.USDFCToken) {
-		return app.PDPServiceConfig{}, fmt.Errorf("invalid USDFC token address: %s", c.Contracts.USDFCToken)
+	paymentToken, err := c.Contracts.ResolvePaymentToken()
+	if err != nil {
+		return app.PDPServiceConfig{}, err
+	}
+	if paymentToken != "" && !common.IsHexAddress(paymentToken) {
+		return app.PDPServiceConfig{}, fmt.Errorf("invalid payment token address: %s", paymentToken)
 	}
 
 	chainID := new(big.Int)
@@ -164,7 +211,7 @@ func (c PDPServiceConfig) ToAppConfig() (app.PDPServiceConfig, error) {
 			Service:          common.HexToAddress(c.Contracts.Service),
 			ServiceView:      common.HexToAddress(c.Contracts.ServiceView),
 			Payments:         common.HexToAddress(c.Contracts.Payments),
-			USDFCToken:       common.HexToAddress(c.Contracts.USDFCToken),
+			PaymentToken:     common.HexToAddress(paymentToken),
 		},
 		ChainID:        chainID,
 		PayerAddress:   common.HexToAddress(c.PayerAddress),
