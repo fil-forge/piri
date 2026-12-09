@@ -22,7 +22,6 @@ import (
 	"github.com/fil-forge/ucantone/ipld/datamodel"
 	"github.com/fil-forge/ucantone/server"
 	"github.com/fil-forge/ucantone/ucan"
-	"github.com/fil-forge/ucantone/ucan/invocation"
 	"github.com/fil-forge/ucantone/validator"
 
 	pdptypes "github.com/fil-forge/piri/pkg/pdp/types"
@@ -246,13 +245,7 @@ func validateFailedStripe(
 	if rcpt.Issuer() != issuer {
 		return nil, fmt.Errorf("%s receipt is issued by %s, not the issuer of the release %s", stripe.Accept.Command, rcpt.Issuer(), issuer)
 	}
-	// A receipt is an /ucan/assert/receipt invocation on the wire; verify its
-	// signature as one.
-	rcptInv, err := invocation.Decode(rcpt.Bytes())
-	if err != nil {
-		return nil, fmt.Errorf("decoding %s receipt: %w", stripe.Accept.Command, err)
-	}
-	if err := validator.ValidateToken(ctx, rcptInv, validator.WithDIDResolver(resolver)); err != nil {
+	if err := validator.ValidateReceipt(ctx, rcpt, validator.WithDIDResolver(resolver)); err != nil {
 		return nil, fmt.Errorf("verifying %s receipt: %w", stripe.Accept.Command, err)
 	}
 	if rcpt.Out().IsOK() {

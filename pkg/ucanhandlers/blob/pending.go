@@ -15,7 +15,6 @@ import (
 	"github.com/fil-forge/ucantone/did"
 	"github.com/fil-forge/ucantone/errors"
 	"github.com/fil-forge/ucantone/ucan"
-	"github.com/fil-forge/ucantone/ucan/invocation"
 	"github.com/fil-forge/ucantone/ucan/promise"
 	"github.com/fil-forge/ucantone/validator"
 
@@ -91,14 +90,8 @@ func resolvePutDigest(
 	if rcpt.Issuer() != putInv.Subject() {
 		return nil, allocation.Pending{}, fmt.Errorf("%s receipt is issued by %s, not the put's subject %s", httpcmds.Put.Command, rcpt.Issuer(), putInv.Subject())
 	}
-	// A receipt is an /ucan/assert/receipt invocation on the wire; verify its
-	// signature as one. The issuer is the put's did:key, which the default
-	// resolver handles.
-	rcptInv, err := invocation.Decode(rcpt.Bytes())
-	if err != nil {
-		return nil, allocation.Pending{}, fmt.Errorf("decoding %s receipt: %w", httpcmds.Put.Command, err)
-	}
-	if err := validator.ValidateToken(ctx, rcptInv); err != nil {
+	// The issuer is the put's did:key, which the default resolver handles.
+	if err := validator.ValidateReceipt(ctx, rcpt); err != nil {
 		return nil, allocation.Pending{}, fmt.Errorf("verifying %s receipt: %w", httpcmds.Put.Command, err)
 	}
 	okBytes, _ := rcpt.Out().Unpack()
