@@ -1,4 +1,4 @@
-config_version = 5
+config_version = 7
 network = "fixture"
 
 [identity]
@@ -44,7 +44,7 @@ network = "fixture"
     service = "0x3456789012345678901234567890123456789012"
     service_view = "0x4567890123456789012345678901234567891234"
     payments = "0x5678901234567890123456789012345678901234"
-    usdfc_token = "0x6789012345678901234567890123456789012345"
+    payment_token = "0x6789012345678901234567890123456789012345"
   [pdp.aggregation]
     [pdp.aggregation.commp]
       delay = "1h0m0s"
@@ -53,7 +53,7 @@ network = "fixture"
         retries = 50
         retry_delay = "10s"
     [pdp.aggregation.aggregator]
-      min_aggregate_size = 134217728
+      min_aggregate_size = 8388608
       [pdp.aggregation.aggregator.job_queue]
         workers = 4
         retries = 50

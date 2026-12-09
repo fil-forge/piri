@@ -45,7 +45,7 @@ func TestRegisterProviderNamesThePayee(t *testing.T) {
 				cfg: appconfig.PDPServiceConfig{
 					OwnerAddress: owner,
 					PayeeAddress: tc.configured,
-					Contracts:    appconfig.ContractAddresses{USDFCToken: usdfc},
+					Contracts:    appconfig.ContractAddresses{PaymentToken: usdfc},
 				},
 				address:          owner,
 				endpoint:         *endpoint,

@@ -1,4 +1,4 @@
-config_version = 5
+config_version = 7
 network = "warm-staging"
 
 [identity]
@@ -41,7 +41,7 @@ network = "warm-staging"
     service = "0x0c6875983B20901a7C3c86871f43FdEE77946424"
     service_view = "0xEAD67d775f36D1d2894854D20e042C77A3CC20a5"
     payments = "0x09a0fDc2723fAd1A7b8e3e00eE5DF73841df55a0"
-    usdfc_token = "0xb3042734b608a1B16e9e86B374A3f3e389B4cDf0"
+    payment_token = "0xb3042734b608a1B16e9e86B374A3f3e389B4cDf0"
   [pdp.aggregation]
     [pdp.aggregation.commp]
       delay = "1h0m0s"
@@ -50,7 +50,7 @@ network = "warm-staging"
         retries = 50
         retry_delay = "10s"
     [pdp.aggregation.aggregator]
-      min_aggregate_size = 134217728
+      min_aggregate_size = 8388608
       [pdp.aggregation.aggregator.job_queue]
         workers = 4
         retries = 50

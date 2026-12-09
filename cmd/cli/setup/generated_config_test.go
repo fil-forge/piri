@@ -218,8 +218,13 @@ func TestGeneratedConfigFixtureIsComplete(t *testing.T) {
 	}
 	// The fixture cannot set both keys of a mutually exclusive pair, because
 	// init rejects such a config, so setting one of them covers the other.
-	// TestParseAndValidateFlags_BaseConfigS3Path covers repo.s3.path.
-	exclusiveAlternatives := map[string]string{"repo.s3.path": "repo.s3.bucket_prefix"}
+	// TestParseAndValidateFlags_BaseConfigS3Path covers repo.s3.path. A
+	// deprecated alias counts as a pair too: TestLoadBaseConfigPaymentToken
+	// covers pdp.contracts.usdfc_token.
+	exclusiveAlternatives := map[string]string{
+		"repo.s3.path":              "repo.s3.bucket_prefix",
+		"pdp.contracts.usdfc_token": "pdp.contracts.payment_token",
+	}
 	covered := func(key []string) bool {
 		name := strings.Join(key, ".")
 		return defined[name] || defined[exclusiveAlternatives[name]]

@@ -1,4 +1,4 @@
-config_version = 5
+config_version = 7
 network = "forge-prod"
 
 [identity]
@@ -41,7 +41,7 @@ network = "forge-prod"
     service = "0x56e53c5e7F27504b810494cc3b88b2aa0645a839"
     service_view = "0x778Bbb8F50d759e2AA03ab6FAEF830Ca329AFF9D"
     payments = "0x23b1e018F08BB982348b15a86ee926eEBf7F4DAa"
-    usdfc_token = "0x80B98d3aa09ffff255c3ba4A241111Ff1262F045"
+    payment_token = "0x80B98d3aa09ffff255c3ba4A241111Ff1262F045"
   [pdp.aggregation]
     [pdp.aggregation.commp]
       delay = "1h0m0s"
@@ -50,7 +50,7 @@ network = "forge-prod"
         retries = 50
         retry_delay = "10s"
     [pdp.aggregation.aggregator]
-      min_aggregate_size = 134217728
+      min_aggregate_size = 8388608
       [pdp.aggregation.aggregator.job_queue]
         workers = 4
         retries = 50
