@@ -557,12 +557,12 @@ github.com/fil-forge/curio v1.29.5-0.20261208102206-775ad9f630e2 h1:ybg7XZwTQIG/
 github.com/fil-forge/curio v1.29.5-0.20261208102206-775ad9f630e2/go.mod h1:fR7P0GySYO01iYNyaX6yxCxlUMo+nkJXyIZVlQzbUjY=
 github.com/fil-forge/delegator v0.0.0-20260814010356-6b1794dbbab9 h1:3fJu3pXa3WBAjfWpFynu0o+Av8FQeELrd1yW58hMdFI=
 github.com/fil-forge/delegator v0.0.0-20260814010356-6b1794dbbab9/go.mod h1:ujU9zx+XbebCDsRJqO/2E1qV+c6RIybXbHLnQiCrRNM=
-github.com/fil-forge/filecoin-services/go v0.0.0-20261207074124-485c3f4d4704 h1:OQkPv3l5eo91n/Zt5lVQYPUiKHEKvgsmaudz3kY82D0=
-github.com/fil-forge/filecoin-services/go v0.0.0-20261207074124-485c3f4d4704/go.mod h1:ur5fRrG8v9twwwRFdX7lquGza4liT6x/xAFW7T4XVIc=
+github.com/fil-forge/filecoin-services/go v0.0.0-20261209094506-4bf7db097eec h1:lTMFnhvyGSVre14++ABR49Gjn7OK9IySByHAFSO9PEE=
+github.com/fil-forge/filecoin-services/go v0.0.0-20261209094506-4bf7db097eec/go.mod h1:ur5fRrG8v9twwwRFdX7lquGza4liT6x/xAFW7T4XVIc=
 github.com/fil-forge/go-ipni-tools v0.0.0-20261023132922-7d9dcd4e2d96 h1:B8OWRhwKTKan3eIN5lXNd+FHylAuw6bmZpKb0XdJFGQ=
 github.com/fil-forge/go-ipni-tools v0.0.0-20261023132922-7d9dcd4e2d96/go.mod h1:8OPFqruFBs/9aiUY0tLCQZfxOdJTb1wYlCMxbQN0pj0=
-github.com/fil-forge/libforge v0.0.0-20261207081842-301e17c6dcb5 h1:bGooj7l1wZWZaROyG+E3PQ9tnKKPFEgnUP37REAuwb8=
-github.com/fil-forge/libforge v0.0.0-20261207081842-301e17c6dcb5/go.mod h1:3215A6H3hEru/LiEgU9odBIc/pH1yL5PNVNW6iVC+z8=
+github.com/fil-forge/libforge v0.0.0-20261209094316-a8de1ab9bada h1:EsyehF0RDqnpbLckkfTNSpDPTW4sENLofbRGl5kISNs=
+github.com/fil-forge/libforge v0.0.0-20261209094316-a8de1ab9bada/go.mod h1:FGk2jmpwcLrNrwcBS5A2NocvvXwHYGl4NV3G7P9moIA=
 github.com/fil-forge/piri-signing-service v0.0.0-20261207082242-8af3978be824 h1:KQqA+x0011ZH7iiBuHV24M/RerVCNpYVvxQC0mtNlkA=
 github.com/fil-forge/piri-signing-service v0.0.0-20261207082242-8af3978be824/go.mod h1:ahB6SbuWJZuXlW1G/w0150XpOWZMAmhBLuS26Qd3kTo=
 github.com/fil-forge/ucantone v0.0.0-20261123131543-0ef2b25abb66 h1:bjARwsoQ+D3xANVSIbCSQSUvb5ZR4GdGV8dRXnoD/cs=
