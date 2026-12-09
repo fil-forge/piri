@@ -11,9 +11,9 @@ require (
 	github.com/ethereum/go-ethereum v1.17.10
 	github.com/exaring/otelpgx v0.13.0
 	github.com/fil-forge/delegator v0.0.0-20260814010356-6b1794dbbab9
-	github.com/fil-forge/filecoin-services/go v0.0.0-20261207074124-485c3f4d4704
+	github.com/fil-forge/filecoin-services/go v0.0.0-20261209094506-4bf7db097eec
 	github.com/fil-forge/go-ipni-tools v0.0.0-20261023132922-7d9dcd4e2d96
-	github.com/fil-forge/libforge v0.0.0-20261207081842-301e17c6dcb5
+	github.com/fil-forge/libforge v0.0.0-20261209094316-a8de1ab9bada
 	github.com/fil-forge/piri-signing-service v0.0.0-20261207082242-8af3978be824
 	github.com/fil-forge/ucantone v0.0.0-20261123131543-0ef2b25abb66
 	github.com/filecoin-project/curio v1.29.4
