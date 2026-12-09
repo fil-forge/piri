@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"reflect"
 	"slices"
 
 	"github.com/ipfs/go-cid"
@@ -23,9 +22,7 @@ import (
 	"github.com/fil-forge/ucantone/ipld/datamodel"
 	"github.com/fil-forge/ucantone/server"
 	"github.com/fil-forge/ucantone/ucan"
-	"github.com/fil-forge/ucantone/ucan/command"
 	"github.com/fil-forge/ucantone/ucan/invocation"
-	"github.com/fil-forge/ucantone/ucan/promise"
 	"github.com/fil-forge/ucantone/validator"
 
 	pdptypes "github.com/fil-forge/piri/pkg/pdp/types"
@@ -164,7 +161,7 @@ func validateReleaseCause(
 				digestutil.Format(removeArgs.Digest), digestutil.Format(args.Digest),
 			)
 		}
-	case stripeAcceptCommand:
+	case stripe.Accept.Command:
 		failed, err := validateFailedStripe(ctx, resolver, req, cause, args)
 		if err != nil {
 			return nil, errors.New(blob.InvalidCauseErrorName, "%s", err)
@@ -200,18 +197,6 @@ func validateReleaseCause(
 	return nil, nil
 }
 
-// stripeAcceptCommand is the command of the task that completes a stripe,
-// and the keys of its arguments this node reads.
-// shortcut: duplicates libforge's stripe.Accept and stripe.AcceptArguments,
-// which the libforge pin predates; use them once the pin reaches a libforge
-// main with libforge#113.
-const (
-	stripeAcceptSpaceKey  = "space"
-	stripeAcceptAcceptKey = "_accept"
-)
-
-var stripeAcceptCommand = command.MustParse("/stripe/accept")
-
 // FailedStripe identifies the claims a stripe that failed leaves on a node.
 type FailedStripe struct {
 	// Add is the space's `/stripe/add` task. The allocation behind a claim
@@ -245,48 +230,48 @@ func validateFailedStripe(
 ) (*FailedStripe, error) {
 	issuer := req.Invocation().Issuer()
 	if cause.Issuer() != issuer {
-		return nil, fmt.Errorf("%s is issued by %s, not the issuer of the release %s", stripeAcceptCommand, cause.Issuer(), issuer)
+		return nil, fmt.Errorf("%s is issued by %s, not the issuer of the release %s", stripe.Accept.Command, cause.Issuer(), issuer)
 	}
 	if err := validator.ValidateToken(ctx, cause,
 		validator.WithDIDResolver(resolver),
 		validator.WithValidationTime(0),
 	); err != nil {
-		return nil, fmt.Errorf("verifying %s: %w", stripeAcceptCommand, err)
+		return nil, fmt.Errorf("verifying %s: %w", stripe.Accept.Command, err)
 	}
 
 	rcpt, ok := req.Metadata().Receipt(args.Cause)
 	if !ok {
-		return nil, fmt.Errorf("%s receipt for %s not in the request", stripeAcceptCommand, args.Cause)
+		return nil, fmt.Errorf("%s receipt for %s not in the request", stripe.Accept.Command, args.Cause)
 	}
 	if rcpt.Issuer() != issuer {
-		return nil, fmt.Errorf("%s receipt is issued by %s, not the issuer of the release %s", stripeAcceptCommand, rcpt.Issuer(), issuer)
+		return nil, fmt.Errorf("%s receipt is issued by %s, not the issuer of the release %s", stripe.Accept.Command, rcpt.Issuer(), issuer)
 	}
 	// A receipt is an /ucan/assert/receipt invocation on the wire; verify its
 	// signature as one.
 	rcptInv, err := invocation.Decode(rcpt.Bytes())
 	if err != nil {
-		return nil, fmt.Errorf("decoding %s receipt: %w", stripeAcceptCommand, err)
+		return nil, fmt.Errorf("decoding %s receipt: %w", stripe.Accept.Command, err)
 	}
 	if err := validator.ValidateToken(ctx, rcptInv, validator.WithDIDResolver(resolver)); err != nil {
-		return nil, fmt.Errorf("verifying %s receipt: %w", stripeAcceptCommand, err)
+		return nil, fmt.Errorf("verifying %s receipt: %w", stripe.Accept.Command, err)
 	}
 	if rcpt.Out().IsOK() {
-		return nil, fmt.Errorf("%s receipt reports that the stripe was stored", stripeAcceptCommand)
+		return nil, fmt.Errorf("%s receipt reports that the stripe was stored", stripe.Accept.Command)
 	}
 
-	fields := datamodel.Map{}
-	if err := fields.UnmarshalCBOR(bytes.NewReader(cause.ArgumentsBytes())); err != nil {
-		return nil, fmt.Errorf("decoding %s args: %w", stripeAcceptCommand, err)
+	var acceptArgs stripe.AcceptArguments
+	if err := acceptArgs.UnmarshalCBOR(bytes.NewReader(cause.ArgumentsBytes())); err != nil {
+		return nil, fmt.Errorf("decoding %s args: %w", stripe.Accept.Command, err)
 	}
-	if space, _ := fields[stripeAcceptSpaceKey].(string); space != args.Space.String() {
-		return nil, fmt.Errorf("%s is for space %s, not %s", stripeAcceptCommand, space, args.Space)
+	if acceptArgs.Space != args.Space {
+		return nil, fmt.Errorf("%s is for space %s, not %s", stripe.Accept.Command, acceptArgs.Space, args.Space)
 	}
-	accepts, err := awaitedTasks(fields[stripeAcceptAcceptKey])
-	if err != nil {
-		return nil, fmt.Errorf("decoding %s args: %w", stripeAcceptCommand, err)
+	accepts := make([]cid.Cid, 0, len(acceptArgs.Accept))
+	for _, awaited := range acceptArgs.Accept {
+		accepts = append(accepts, awaited.Task)
 	}
 	if len(accepts) == 0 {
-		return nil, fmt.Errorf("%s names no %s task", stripeAcceptCommand, blob.Accept.Command)
+		return nil, fmt.Errorf("%s names no %s task", stripe.Accept.Command, blob.Accept.Command)
 	}
 
 	var add ucan.Invocation
@@ -320,32 +305,6 @@ func validateFailedStripe(
 	return &FailedStripe{Add: add.Task().Link(), Accepts: accepts}, nil
 }
 
-// awaitedTasks reads a decoded list of promises of a task's success, and
-// returns the tasks awaited.
-func awaitedTasks(list any) ([]cid.Cid, error) {
-	items := reflect.ValueOf(list)
-	if !items.IsValid() || items.Kind() != reflect.Slice {
-		return nil, fmt.Errorf("not a list of promises")
-	}
-	tasks := make([]cid.Cid, 0, items.Len())
-	for i := range items.Len() {
-		awaited, _ := items.Index(i).Interface().(map[string]any)
-		task, ok := awaited[promise.AwaitOKTag].(cid.Cid)
-		if !ok || len(awaited) != 1 {
-			return nil, fmt.Errorf("item %d is not a promise of a task's success", i)
-		}
-		tasks = append(tasks, task)
-	}
-	return tasks, nil
-}
-
-// stripeRecordMetadataKey is the release metadata key holding the record of
-// the stripe a /stripe/remove cause removes.
-// shortcut: duplicates libforge's blob.StripeRecordMetadataKey, which the
-// libforge pin predates; use it once the pin reaches a libforge main with
-// libforge#113.
-const stripeRecordMetadataKey = "record"
-
 // checkStripeRecord ties a /stripe/remove cause to the release's digest. The
 // removal names only the link of the stripe's record, so the release carries
 // the record in its metadata. The upload service that sent it is not trusted:
@@ -362,7 +321,7 @@ func checkStripeRecord(meta []byte, cause ucan.Invocation, digest multihash.Mult
 			return fmt.Errorf("decoding release metadata: %w", err)
 		}
 	}
-	raw, ok := fields[stripeRecordMetadataKey].([]byte)
+	raw, ok := fields[blob.StripeRecordMetadataKey].([]byte)
 	if !ok {
 		return fmt.Errorf("release metadata holds no stripe record")
 	}

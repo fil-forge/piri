@@ -11,7 +11,6 @@ import (
 	edm "github.com/fil-forge/ucantone/errors/datamodel"
 	"github.com/fil-forge/ucantone/execution"
 	"github.com/fil-forge/ucantone/ucan"
-	"github.com/fil-forge/ucantone/ucan/command"
 	"github.com/fil-forge/ucantone/ucan/delegation"
 	"github.com/fil-forge/ucantone/ucan/invocation"
 	"github.com/fil-forge/ucantone/ucan/promise"
@@ -28,8 +27,6 @@ import (
 // /blob/accept of each slot, and the node releases only a claim one of them
 // made, for a put into an allocation made for that /stripe/add.
 
-var stripeAccept = command.MustParse("/stripe/accept")
-
 // stripeAcceptOf is the /stripe/accept that issuer issues to itself for a
 // stripe in space whose slots are accepted by the tasks accepts.
 func stripeAcceptOf(t *testing.T, issuer ucan.Issuer, space did.DID, accepts []cid.Cid, options ...invocation.Option) ucan.Invocation {
@@ -38,7 +35,7 @@ func stripeAcceptOf(t *testing.T, issuer ucan.Issuer, space did.DID, accepts []c
 	for _, task := range accepts {
 		promises = append(promises, map[string]any{promise.AwaitOKTag: task})
 	}
-	return testutil.Must(invocation.InvokeMap(issuer, issuer.DID(), stripeAccept,
+	return testutil.Must(invocation.InvokeMap(issuer, issuer.DID(), stripe.Accept.Command,
 		map[string]any{"space": space.String(), "_accept": promises},
 		append([]invocation.Option{invocation.WithAudience(issuer.DID()), invocation.WithNoNonce()}, options...)...,
 	))(t)
