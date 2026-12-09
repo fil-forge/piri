@@ -50,9 +50,10 @@ type AllocationStore interface {
 	// blob, and reports whether it did.
 	Claim(context.Context, allocation.Allocation) (bool, error)
 	// MakeCurrent makes the `/blob/allocate` task link the space's allocation
-	// for the blob, if a later allocation replaced it. A space with no
-	// allocation for the blob is left alone.
-	MakeCurrent(ctx context.Context, digest multihash.Multihash, space did.DID, link cid.Cid) error
+	// for the blob, if another allocation of the same content holds its
+	// place, and records cause as the task that asked for it when cause is
+	// defined. A space with no allocation for the blob is left alone.
+	MakeCurrent(ctx context.Context, digest multihash.Multihash, space did.DID, link cid.Cid, cause cid.Cid) error
 	// ListSpaces returns the DID of every space holding an allocation for
 	// the digest. An unknown digest yields an empty list.
 	ListSpaces(context.Context, multihash.Multihash) ([]did.DID, error)
@@ -190,7 +191,7 @@ func (s *Store) Claim(ctx context.Context, alloc allocation.Allocation) (bool, e
 	return true, s.put(ctx, key, alloc)
 }
 
-func (s *Store) MakeCurrent(ctx context.Context, digest multihash.Multihash, space did.DID, link cid.Cid) error {
+func (s *Store) MakeCurrent(ctx context.Context, digest multihash.Multihash, space did.DID, link cid.Cid, cause cid.Cid) error {
 	key := s.encoder.EncodeKey(digest, space)
 	defer s.locks.Lock(key)()
 	alloc, err := s.store.Get(ctx, key)
@@ -204,6 +205,9 @@ func (s *Store) MakeCurrent(ctx context.Context, digest multihash.Multihash, spa
 		return nil
 	}
 	alloc.Allocation = link
+	if cause.Defined() {
+		alloc.Cause = cause
+	}
 	return s.put(ctx, key, alloc)
 }
 

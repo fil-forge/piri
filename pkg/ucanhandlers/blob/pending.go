@@ -35,7 +35,7 @@ type PendingAllocations interface {
 	DeletePending(ctx context.Context, link cid.Cid) error
 	ListPending(ctx context.Context) iter.Seq2[allocation.Pending, error]
 	Get(ctx context.Context, digest multihash.Multihash, space did.DID) (allocation.Allocation, error)
-	MakeCurrent(ctx context.Context, digest multihash.Multihash, space did.DID, link cid.Cid) error
+	MakeCurrent(ctx context.Context, digest multihash.Multihash, space did.DID, link cid.Cid, cause cid.Cid) error
 	Lock(ctx context.Context, digest multihash.Multihash, space did.DID) error
 	LockBlob(ctx context.Context, digest multihash.Multihash) error
 	LockPending(ctx context.Context, link cid.Cid) error

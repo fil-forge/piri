@@ -74,12 +74,26 @@ type stripePiece struct {
 // accepts it, as the upload service does for a slot of a stripe.
 func (s *RPCSuite) seedStripePiece(t *testing.T, space did.DID, add ucan.Invocation) stripePiece {
 	t.Helper()
-	b := s.allocateUnhashedFor(t, space, testutil.RandomBytes(t, 64), add.Task().Link())
+	return s.seedStripePieceOf(t, space, add, testutil.RandomBytes(t, 64))
+}
+
+// seedStripePieceOf is seedStripePiece for a piece with the bytes data.
+func (s *RPCSuite) seedStripePieceOf(t *testing.T, space did.DID, add ucan.Invocation, data []byte) stripePiece {
+	t.Helper()
+	b := s.allocateUnhashedFor(t, space, data, add.Task().Link())
 	s.upload(t, b)
 	accept, rcpt := s.accept(t, b, []ucan.Invocation{b.put}, []ucan.Receipt{putReceipt(t, b, b.putter, b.digest)})
 	assertReceiptOK(t, rcpt)
 	return stripePiece{space: space, digest: b.digest, add: add, accept: accept.Task().Link()}
 }
+
+// forger signs with its own key and says it is another party.
+type forger struct {
+	ucan.Issuer
+	as did.DID
+}
+
+func (f forger) DID() did.DID { return f.as }
 
 // failedStripeRequest is what a release for a stripe that failed carries
 // beside the release: the /stripe/accept that is its cause, the receipts, and
@@ -197,6 +211,28 @@ func (s *RPCSuite) TestBlobRelease_FailedStripe_LeavesABlobNotAllocatedForTheStr
 	s.assertClaimRetained(t, space, b.digest)
 }
 
+// Two stripes of a space can share a piece, and both are put to this node.
+// The space has one allocation for the content, which is the one last
+// accepted, so the stripe that was accepted last and failed releases it.
+func (s *RPCSuite) TestBlobRelease_FailedStripe_ReleasesAPieceAnotherStripePutFirst() {
+	t := s.T()
+	space := testutil.Bob.DID()
+	data := testutil.RandomBytes(t, 64)
+	s.seedStripePieceOf(t, space, stripeAddOf(t, testutil.Bob, space), data)
+	piece := s.seedStripePieceOf(t, space, stripeAddOf(t, testutil.Bob, space), data)
+
+	cause := stripeAcceptOf(t, s.UploadServiceIdentity, space, []cid.Cid{piece.accept})
+	rcpt := s.sendFailedStripeRelease(t, space, piece.digest, failedStripeRequest{
+		cause:    cause,
+		receipts: []ucan.Receipt{failureOf(t, s.UploadServiceIdentity, cause)},
+		adds:     []ucan.Invocation{piece.add},
+	})
+
+	assertReceiptOK(t, rcpt)
+	_, err := s.Acceptances.Get(t.Context(), piece.digest, space)
+	require.Error(t, err, "acceptance released")
+}
+
 func (s *RPCSuite) TestBlobRelease_FailedStripe_InvalidCause() {
 	upload := s.UploadServiceIdentity
 	// whole is a request that would release the piece.
@@ -225,6 +261,19 @@ func (s *RPCSuite) TestBlobRelease_FailedStripe_InvalidCause() {
 		"when the receipt is issued by another party": func(t *testing.T, piece stripePiece) failedStripeRequest {
 			r := whole(t, piece)
 			r.receipts = []ucan.Receipt{failureOf(t, testutil.Mallory, r.cause)}
+			return r
+		},
+		// The receipt names the upload service and is signed by someone else.
+		"when the receipt's signature is not its issuer's": func(t *testing.T, piece stripePiece) failedStripeRequest {
+			r := whole(t, piece)
+			r.receipts = []ucan.Receipt{failureOf(t, forger{testutil.Mallory, upload.DID()}, r.cause)}
+			return r
+		},
+		// The task names the upload service and is signed by someone else.
+		"when the task's signature is not its issuer's": func(t *testing.T, piece stripePiece) failedStripeRequest {
+			r := whole(t, piece)
+			r.cause = stripeAcceptOf(t, forger{testutil.Mallory, upload.DID()}, piece.space, []cid.Cid{piece.accept})
+			r.receipts = []ucan.Receipt{failureOf(t, upload, r.cause)}
 			return r
 		},
 		// The task is not the upload service's own.
