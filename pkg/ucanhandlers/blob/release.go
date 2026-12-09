@@ -12,11 +12,13 @@ import (
 	"go.uber.org/fx"
 
 	"github.com/fil-forge/libforge/commands/blob"
+	"github.com/fil-forge/libforge/commands/stripe"
 	"github.com/fil-forge/libforge/digestutil"
 	"github.com/fil-forge/libforge/identity"
 	"github.com/fil-forge/ucantone/binding"
 	"github.com/fil-forge/ucantone/did"
 	"github.com/fil-forge/ucantone/errors"
+	"github.com/fil-forge/ucantone/ipld/datamodel"
 	"github.com/fil-forge/ucantone/server"
 	"github.com/fil-forge/ucantone/ucan"
 	"github.com/fil-forge/ucantone/validator"
@@ -82,9 +84,9 @@ func NewBlobReleaseHandler(deps ReleaseDeps) server.Route {
 		// The route's middleware has already required an invocation subjected to
 		// this provider and issued by someone it delegated to (pkg/ucanhandlers).
 
-		// The release must be caused by a /blob/remove invocation rooted at
-		// the space — the node verifies it rather than trusting the upload
-		// service's word that the space asked for removal.
+		// The release must be caused by a /blob/remove or /stripe/remove
+		// invocation rooted at the space — the node verifies it rather than
+		// trusting the upload service's word that the space asked for removal.
 		if err := validateReleaseCause(req.Context(), deps.Resolver, req, args); err != nil {
 			return rsp.SetFailure(err)
 		}
@@ -100,21 +102,22 @@ func NewBlobReleaseHandler(deps ReleaseDeps) server.Route {
 	})
 }
 
-// validateReleaseCause resolves the release's cause — the /blob/remove
-// invocation linked by args.Cause — from the request container and verifies
-// it justifies the release: it must be a /blob/remove task whose subject is
-// args.Space and whose digest is args.Digest, carrying a valid proof chain
-// rooted at the space. An envelope missing from the container or a
-// non-/blob/remove task fails with UnknownCause; a subject/digest mismatch
-// or a cause that fails UCAN validation fails with InvalidCause.
+// validateReleaseCause resolves the release's cause, the removal task linked
+// by args.Cause, from the request container and verifies it justifies the
+// release. It must have args.Space as its subject, carry a valid proof chain
+// rooted at the space, and cover args.Digest: a /blob/remove names the digest,
+// and a /stripe/remove names a stripe whose record, in the release's
+// metadata, lists it. An envelope missing from the container or a task of
+// another command fails with UnknownCause; every other failure is
+// InvalidCause.
 func validateReleaseCause(
 	ctx context.Context,
 	resolver did.Resolver,
 	req *binding.Request[*blob.ReleaseArguments],
 	args *blob.ReleaseArguments,
 ) error {
-	// args.Cause links the /blob/remove task, so match on the task link,
-	// not the invocation envelope link.
+	// args.Cause links the removal task, so match on the task link, not the
+	// invocation envelope link.
 	var cause ucan.Invocation
 	for _, inv := range req.Metadata().Invocations() {
 		if inv.Task().Link() == args.Cause {
@@ -125,28 +128,35 @@ func validateReleaseCause(
 	if cause == nil {
 		return blob.ErrUnknownCause
 	}
-	if cause.Command() != blob.Remove.Command {
+
+	switch cause.Command() {
+	case blob.Remove.Command:
+		var removeArgs blob.RemoveArguments
+		if err := removeArgs.UnmarshalCBOR(bytes.NewReader(cause.ArgumentsBytes())); err != nil {
+			return errors.New(
+				blob.InvalidCauseErrorName,
+				"decoding %s args: %s", blob.Remove.Command, err,
+			)
+		}
+		if !bytes.Equal(removeArgs.Digest, args.Digest) {
+			return errors.New(
+				blob.InvalidCauseErrorName,
+				"cause digest %s is not %s",
+				digestutil.Format(removeArgs.Digest), digestutil.Format(args.Digest),
+			)
+		}
+	case stripe.Remove.Command:
+		if err := checkStripeRecord(req.Invocation().MetadataBytes(), cause, args.Digest); err != nil {
+			return errors.New(blob.InvalidCauseErrorName, "%s", err)
+		}
+	default:
 		return blob.ErrUnknownCause
 	}
 
-	var removeArgs blob.RemoveArguments
-	if err := removeArgs.UnmarshalCBOR(bytes.NewReader(cause.ArgumentsBytes())); err != nil {
-		return errors.New(
-			blob.InvalidCauseErrorName,
-			"decoding %s args: %s", blob.Remove.Command, err,
-		)
-	}
 	if cause.Task().Subject() != args.Space {
 		return errors.New(
 			blob.InvalidCauseErrorName,
 			"cause subject %s is not space %s", cause.Task().Subject(), args.Space,
-		)
-	}
-	if !bytes.Equal(removeArgs.Digest, args.Digest) {
-		return errors.New(
-			blob.InvalidCauseErrorName,
-			"cause digest %s is not %s",
-			digestutil.Format(removeArgs.Digest), digestutil.Format(args.Digest),
 		)
 	}
 
@@ -163,6 +173,63 @@ func validateReleaseCause(
 		)
 	}
 	return nil
+}
+
+// stripeRecordMetadataKey is the release metadata key holding the record of
+// the stripe a /stripe/remove cause removes.
+// shortcut: duplicates libforge's blob.StripeRecordMetadataKey, which the
+// libforge pin predates; use it once the pin reaches a libforge main with
+// libforge#113.
+const stripeRecordMetadataKey = "record"
+
+// checkStripeRecord ties a /stripe/remove cause to the release's digest. The
+// removal names only the link of the stripe's record, so the release carries
+// the record in its metadata. The upload service that sent it is not trusted:
+// the record must be the one whose link the space signed, and list the digest
+// as one of its pieces.
+func checkStripeRecord(meta []byte, cause ucan.Invocation, digest multihash.Multihash) error {
+	var removeArgs stripe.RemoveArguments
+	if err := removeArgs.UnmarshalCBOR(bytes.NewReader(cause.ArgumentsBytes())); err != nil {
+		return fmt.Errorf("decoding %s args: %w", stripe.Remove.Command, err)
+	}
+	fields := datamodel.Map{}
+	if len(meta) > 0 {
+		if err := fields.UnmarshalCBOR(bytes.NewReader(meta)); err != nil {
+			return fmt.Errorf("decoding release metadata: %w", err)
+		}
+	}
+	raw, ok := fields[stripeRecordMetadataKey].([]byte)
+	if !ok {
+		return fmt.Errorf("release metadata holds no stripe record")
+	}
+	var record stripe.Record
+	r := bytes.NewReader(raw)
+	if err := record.UnmarshalCBOR(r); err != nil {
+		return fmt.Errorf("decoding stripe record: %w", err)
+	}
+	if r.Len() > 0 {
+		return fmt.Errorf("stripe record is followed by %d more bytes", r.Len())
+	}
+	link, err := record.Link()
+	if err != nil {
+		return fmt.Errorf("linking stripe record: %w", err)
+	}
+	if link != removeArgs.Stripe {
+		return fmt.Errorf("record %s is not the stripe removed, %s", link, removeArgs.Stripe)
+	}
+	var pieces [][]byte
+	switch {
+	case record.ReedSolomon != nil:
+		pieces = record.ReedSolomon.Pieces
+	case record.Copies != nil:
+		pieces = [][]byte{record.Copies.Digest}
+	}
+	for _, piece := range pieces {
+		if bytes.Equal(piece, digest) {
+			return nil
+		}
+	}
+	return fmt.Errorf("stripe %s has no piece %s", link, digestutil.Format(digest))
 }
 
 type ReleaseRequest struct {
