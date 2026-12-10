@@ -328,4 +328,4 @@ require (
 
 replace google.golang.org/genproto => google.golang.org/genproto v0.0.0-20240617180043-68d350f18fd4
 
-replace github.com/filecoin-project/curio => github.com/fil-forge/curio v1.29.5-0.20261208102206-775ad9f630e2
+replace github.com/filecoin-project/curio => github.com/fil-forge/curio v1.29.5-0.20261210045518-3589c55e35cd
