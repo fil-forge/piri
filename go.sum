@@ -561,12 +561,12 @@ github.com/fil-forge/filecoin-services/go v0.0.0-20261209094506-4bf7db097eec h1:
 github.com/fil-forge/filecoin-services/go v0.0.0-20261209094506-4bf7db097eec/go.mod h1:ur5fRrG8v9twwwRFdX7lquGza4liT6x/xAFW7T4XVIc=
 github.com/fil-forge/go-ipni-tools v0.0.0-20261023132922-7d9dcd4e2d96 h1:B8OWRhwKTKan3eIN5lXNd+FHylAuw6bmZpKb0XdJFGQ=
 github.com/fil-forge/go-ipni-tools v0.0.0-20261023132922-7d9dcd4e2d96/go.mod h1:8OPFqruFBs/9aiUY0tLCQZfxOdJTb1wYlCMxbQN0pj0=
-github.com/fil-forge/libforge v0.0.0-20261209094316-a8de1ab9bada h1:EsyehF0RDqnpbLckkfTNSpDPTW4sENLofbRGl5kISNs=
-github.com/fil-forge/libforge v0.0.0-20261209094316-a8de1ab9bada/go.mod h1:FGk2jmpwcLrNrwcBS5A2NocvvXwHYGl4NV3G7P9moIA=
+github.com/fil-forge/libforge v0.0.0-20261209173027-9392a595fc60 h1:I8YtLXyLbVwITRXSNVpYSMkCcs6s7zETATITjDHdqVc=
+github.com/fil-forge/libforge v0.0.0-20261209173027-9392a595fc60/go.mod h1:FGk2jmpwcLrNrwcBS5A2NocvvXwHYGl4NV3G7P9moIA=
 github.com/fil-forge/piri-signing-service v0.0.0-20261207082242-8af3978be824 h1:KQqA+x0011ZH7iiBuHV24M/RerVCNpYVvxQC0mtNlkA=
 github.com/fil-forge/piri-signing-service v0.0.0-20261207082242-8af3978be824/go.mod h1:ahB6SbuWJZuXlW1G/w0150XpOWZMAmhBLuS26Qd3kTo=
-github.com/fil-forge/ucantone v0.0.0-20261123131543-0ef2b25abb66 h1:bjARwsoQ+D3xANVSIbCSQSUvb5ZR4GdGV8dRXnoD/cs=
-github.com/fil-forge/ucantone v0.0.0-20261123131543-0ef2b25abb66/go.mod h1:PJe9Lcv+QWawlM29ItA9y5JzFIs37gZ3jODxYKXbQkM=
+github.com/fil-forge/ucantone v0.0.0-20261209183909-6c6fa904d463 h1:eyaXsmCi3iyMgJ6GT7Jsk/pGbY2+jZXDi9v4u8J9H9c=
+github.com/fil-forge/ucantone v0.0.0-20261209183909-6c6fa904d463/go.mod h1:ca96XNBG01yjDYRevJDVpowtRt6gQ+rwHYCVEDVBQYs=
 github.com/filecoin-project/filecoin-ffi v1.37.0 h1:mv/1uLee2Y/Wx7zvi8sTC4m/bEtEBuaW1OwqPilBBu0=
 github.com/filecoin-project/filecoin-ffi v1.37.0/go.mod h1:Gvfi1TWuUFcnK/xVvlmnpSWVkM0k77zCPRCqxkC7usk=
 github.com/filecoin-project/go-address v0.0.3/go.mod h1:jr8JxKsYx+lQlQZmF5i2U0Z+cGQ59wMIps/8YW/lDj8=

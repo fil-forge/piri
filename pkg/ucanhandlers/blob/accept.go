@@ -107,6 +107,7 @@ func NewAcceptHandler(deps AcceptDeps) server.Route {
 		}
 		if !hashed {
 			accReq.Allocation = &pending.Allocation
+			accReq.AllocationCause = pending.Cause
 			accReq.WithoutDigest = true
 		} else if link, ok := putAllocation(req.Metadata(), args.Put.Task, digest); ok {
 			accReq.Allocation = &link
@@ -143,6 +144,10 @@ type AcceptRequest struct {
 	// when the accept identifies it. It is recorded on the acceptance, which
 	// a reject of that allocation refuses on.
 	Allocation *cid.Cid
+	// AllocationCause links the task that asked for Allocation, when the
+	// accept knows it. It is recorded with the allocation, so the space's
+	// allocation of the blob says what the accepted one was made for.
+	AllocationCause cid.Cid
 	// WithoutDigest says Allocation was made without a digest, so its pending
 	// record is what says it has not been released.
 	WithoutDigest bool
@@ -264,11 +269,13 @@ func Accept(ctx context.Context, deps AcceptDeps, req *AcceptRequest) (resp *Acc
 		}
 
 		// The allocation the acceptance accepted becomes the space's
-		// allocation of the blob again if a later allocation of the same
-		// content replaced it: a reject of it then finds the acceptance, and
-		// a reject of the other finds nothing to drop.
+		// allocation of the blob if another allocation of the same content
+		// holds its place: a reject of it then finds the acceptance, and a
+		// reject of the other finds nothing to drop. Its cause goes with it,
+		// so a release for a stripe that failed finds what the accepted
+		// allocation was made for.
 		if req.Allocation != nil {
-			if err := deps.Pending.MakeCurrent(ctx, req.Blob.Digest, req.Space, *req.Allocation); err != nil {
+			if err := deps.Pending.MakeCurrent(ctx, req.Blob.Digest, req.Space, *req.Allocation, req.AllocationCause); err != nil {
 				log.Errorw("recording accepted allocation", "error", err)
 				return fmt.Errorf("recording accepted allocation: %w", err)
 			}

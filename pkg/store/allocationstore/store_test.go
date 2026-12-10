@@ -9,6 +9,7 @@ import (
 	"github.com/fil-forge/libforge/commands/blob"
 	"github.com/fil-forge/libforge/testutil"
 	"github.com/fil-forge/ucantone/ucan"
+	"github.com/ipfs/go-cid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -251,10 +252,17 @@ func testConditionalChanges(t *testing.T, newStore func(*testing.T) AllocationSt
 	require.NoError(t, err)
 	require.Equal(t, second.Allocation, got.Allocation)
 
-	require.NoError(t, s.MakeCurrent(ctx, b.Digest, space, first.Allocation))
+	require.NoError(t, s.MakeCurrent(ctx, b.Digest, space, first.Allocation, first.Cause))
 	got, err = s.GetByTask(ctx, first.Allocation)
 	require.NoError(t, err, "the allocation made current is found by its link")
 	require.Equal(t, first.Allocation, got.Allocation)
+	require.Equal(t, first.Cause, got.Cause, "the allocation made current says what it was made for")
+
+	require.NoError(t, s.MakeCurrent(ctx, b.Digest, space, second.Allocation, cid.Undef))
+	got, err = s.GetByTask(ctx, second.Allocation)
+	require.NoError(t, err)
+	require.Equal(t, first.Cause, got.Cause, "an undefined cause leaves the recorded one")
+	require.NoError(t, s.MakeCurrent(ctx, b.Digest, space, first.Allocation, first.Cause))
 	_, err = s.GetByTask(ctx, second.Allocation)
 	require.ErrorIs(t, err, store.ErrNotFound)
 
@@ -264,7 +272,7 @@ func testConditionalChanges(t *testing.T, newStore func(*testing.T) AllocationSt
 	_, err = s.Get(ctx, b.Digest, space)
 	require.ErrorIs(t, err, store.ErrNotFound)
 
-	require.NoError(t, s.MakeCurrent(ctx, b.Digest, space, first.Allocation), "a space with no allocation is left alone")
+	require.NoError(t, s.MakeCurrent(ctx, b.Digest, space, first.Allocation, first.Cause), "a space with no allocation is left alone")
 	_, err = s.Get(ctx, b.Digest, space)
 	require.ErrorIs(t, err, store.ErrNotFound)
 }

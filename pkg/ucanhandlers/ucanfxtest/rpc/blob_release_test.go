@@ -378,18 +378,14 @@ func (s *RPCSuite) selfIssuedStripeRemove(t *testing.T, issuer ucan.Issuer, spac
 	))(t)
 }
 
-// recordMetadataKey is the release metadata key the node reads a stripe
-// record from (libforge's blob.StripeRecordMetadataKey).
-const recordMetadataKey = "record"
-
 // sendStripeRelease releases digest from space for the cause remove, with
-// sent in the release's metadata under recordMetadataKey (nil sends no
+// sent in the release's metadata under blob.StripeRecordMetadataKey (nil sends no
 // metadata).
 func (s *RPCSuite) sendStripeRelease(t *testing.T, space did.DID, digest multihash.Multihash, remove ucan.Invocation, sent []byte, extraProofs ...ucan.Delegation) ucan.Receipt {
 	t.Helper()
 	var meta datamodel.Map
 	if sent != nil {
-		meta = datamodel.Map{recordMetadataKey: sent}
+		meta = datamodel.Map{blob.StripeRecordMetadataKey: sent}
 	}
 	return s.sendReleaseWithMetadata(t, space, digest, remove.Task().Link(), meta, []ucan.Invocation{remove}, extraProofs...)
 }
