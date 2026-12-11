@@ -9,7 +9,7 @@ require (
 	github.com/curiostorage/harmonyquery v1.0.3-0.20261022160504-b1801867d5d3
 	github.com/docker/docker v28.5.2+incompatible
 	github.com/ethereum/go-ethereum v1.17.10
-	github.com/exaring/otelpgx v0.13.0
+	github.com/exaring/otelpgx v0.14.0
 	github.com/fil-forge/delegator v0.0.0-20260814010356-6b1794dbbab9
 	github.com/fil-forge/filecoin-services/go v0.0.0-20261209094506-4bf7db097eec
 	github.com/fil-forge/go-ipni-tools v0.0.0-20261023132922-7d9dcd4e2d96
