@@ -109,7 +109,7 @@ for example alerts.
 |-------|-------------|
 | `client` | `lotus` or `eth`, or `endpoint` for the handshake probe (`piri_chain_rpc_calls` only) |
 | `method` | The Go method called, such as `ChainHead`, `ChainNotify`, `BlockNumber` or `SendTransaction`, or `Handshake` for the handshake probe |
-| `outcome` | `ok`; `unauthorized` (HTTP 401 or 403: the endpoint refused the key); `rate_limited` (HTTP 429, JSON-RPC error -32005, or an error that names a rate limit); `unavailable` (no answer, a failed or dropped connection, or HTTP 5xx); `timeout`; `canceled` (the caller gave up, which says nothing about the endpoint); `error` (the endpoint answered with an error about the call itself, such as a reverted call) |
+| `outcome` | `ok`; `unauthorized` (HTTP 401 or 403: the endpoint refused the key); `rate_limited` (HTTP 429, JSON-RPC error -32005, or an error that names a rate limit); `unavailable` (no answer, a failed or dropped connection, or HTTP 5xx); `timeout`; `canceled` (the caller gave up, which says nothing about the endpoint); `not_found` (the endpoint has no such block, transaction or receipt; mostly receipt polls for transactions not yet mined, so the count rises with the number of pending transactions); `error` (the endpoint answered with an error about the call itself, such as a reverted call) |
 
 A refused reconnect of the Lotus WebSocket shows as `unavailable`, not by its
 HTTP status: the Lotus client does not report it. The eth client dials again on
