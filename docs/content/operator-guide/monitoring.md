@@ -352,13 +352,25 @@ root on chain. A full batch of
 [`pdp.aggregation.manager.batch_size`](../configuration/pdp/aggregation/manager.md#batch_size)
 roots is sent at once and a partial one on the next
 [`poll_interval`](../configuration/pdp/aggregation/manager.md#poll_interval).
-The task then waits for the transaction to confirm, eight epochs (4 minutes),
-before it deletes the batch's rows. So
-`piri_pdp_aggregated_blobs_oldest_seconds` stays under about 5 minutes and
+The task then waits for the transaction to confirm before it deletes the
+batch's rows. Confirmation takes about a minute: the transaction lands in the
+next block and is confirmed one block later, and Piri checks for it every 5
+seconds. An attempt times out after eight epochs (4 minutes), and the task
+then retries.
+
+At most three `PDPAddRoots` tasks run at once, and each holds its slot until
+its transaction confirms, so one Piri adds about three batches a minute: 30
+roots a minute at the default `batch_size` of 10. Throughput scales with
+`batch_size`.
+
+On a healthy node `piri_pdp_aggregated_blobs_oldest_seconds` stays under a
+`poll_interval` plus about a minute, 90 seconds at the defaults, and
 `piri_pdp_aggregated_blobs` rises and falls with each batch. An age that keeps
 growing means AddRoots has stopped: check the `PDPAddRoots` task's logs and
-Piri's chain RPC. If roots are still landing but the age climbs, aggregates are
-folded faster than AddRoots sends them; raise `batch_size`.
+Piri's chain RPC. If roots are still landing but the age climbs, aggregates are folded faster than three batches a minute; raise
+`batch_size` (1 to 500). It is dynamic, so set it at runtime with
+`piri client admin config set pdp.aggregation.manager.batch_size 50 --persist`,
+or at startup with `PIRI_PDP_AGGREGATION_MANAGER_BATCH_SIZE`.
 
 | Metric | Unit | Labels | What It Tells You |
 |--------|------|--------|-------------------|
@@ -378,8 +390,9 @@ max by (node) (piri_pdp_commp_due_blobs_oldest_seconds{job="forge/piri"}) > 600
 
 # AddRoots stalled or falling behind: a blob was aggregated 10 minutes ago and
 # its root is still not added on chain. A healthy batch is sent within a poll
-# interval and confirmed within 4 minutes, so the age stays under about 5
-# minutes; twice that is AddRoots failing or too slow for the fold rate.
+# interval and confirmed in about a minute; an attempt times out after 4
+# minutes and retries. 10 minutes is AddRoots failing or too slow for the
+# fold rate.
 max by (node) (piri_pdp_aggregated_blobs_oldest_seconds{job="forge/piri"}) > 600
 ```
 
