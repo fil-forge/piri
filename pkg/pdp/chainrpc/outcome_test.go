@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"testing"
 
+	ethereum "github.com/ethereum/go-ethereum"
 	"github.com/stretchr/testify/require"
 )
 
@@ -45,6 +46,11 @@ func TestClassifyOutcome(t *testing.T) {
 		{"an eth JSON-RPC error about the call itself", func(t *testing.T) error {
 			return requireErr(t, callEth(t, endpoint{rpcErrCode: -32000, rpcErrMessage: "execution reverted"}, "ws"))
 		}, outcomeError},
+		{"a bare go-ethereum NotFound", func(*testing.T) error { return ethereum.NotFound }, outcomeNotFound},
+		{"a wrapped go-ethereum NotFound", func(*testing.T) error { return fmt.Errorf("reading receipt: %w", ethereum.NotFound) }, outcomeNotFound},
+		{"an eth receipt of a transaction not yet mined", func(t *testing.T) error {
+			return requireErr(t, callEthReceipt(t, endpoint{nullResult: true}))
+		}, outcomeNotFound},
 		{"an eth WebSocket dropped mid-call", func(t *testing.T) error { return requireErr(t, callEthDroppedMidCall(t)) }, outcomeUnavailable},
 		{"a Lotus JSON-RPC limit error (-32005)", func(t *testing.T) error {
 			return requireErr(t, callLotus(t, endpoint{rpcErrCode: -32005, rpcErrMessage: "limit exceeded"}))
