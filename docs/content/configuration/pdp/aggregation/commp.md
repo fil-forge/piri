@@ -5,6 +5,7 @@ CommP (Piece Commitment) configuration.
 | Key | Default | Env | Dynamic |
 |-----|---------|-----|---------|
 | `pdp.aggregation.commp.delay` | `1h` | `PIRI_PDP_AGGREGATION_COMMP_DELAY` | Yes |
+| `pdp.aggregation.commp.max_tasks` | `0` (half the CPU quota, 3 cores per task) | `PIRI_PDP_AGGREGATION_COMMP_MAX_TASKS` | No |
 | `pdp.aggregation.commp.job_queue.workers` | `runtime.NumCPU()` | `PIRI_PDP_AGGREGATION_COMMP_JOB_QUEUE_WORKERS` | No |
 | `pdp.aggregation.commp.job_queue.retries` | `50` | `PIRI_PDP_AGGREGATION_COMMP_JOB_QUEUE_RETRIES` | No |
 | `pdp.aggregation.commp.job_queue.retry_delay` | `10s` | `PIRI_PDP_AGGREGATION_COMMP_JOB_QUEUE_RETRY_DELAY` | No |
@@ -15,7 +16,9 @@ CommP calculation is the first stage of the aggregation pipeline. When a blob is
 its Piece Commitment hash calculated. This hash is required for creating aggregates that can be submitted to the 
 blockchain.
 
-**Performance Note:** CommP calculation is CPU-intensive. Each worker consumes significant CPU resources while processing a blob.
+**Performance Note:** CommP calculation is CPU-intensive. One calculation keeps up to three cores busy, because the
+hasher runs each layer of the Merkle tree in its own goroutine (measured hashing from memory; a slower blob store
+feeds it less). [`max_tasks`](#max_tasks) bounds how many run at once.
 
 ## Fields
 
@@ -37,29 +40,40 @@ Alongside the default, `piri_pdp_pipeline_cancelled_age_seconds` (see
 [Telemetry](../../../concepts/telemetry.md#aggregation-pipeline-metrics)) records how old each
 cancelled blob was, which is the node's own measure of what a given delay would have saved.
 
-### `job_queue.workers`
+### `max_tasks`
 
-Number of concurrent CommP calculations. Defaults to the number of CPU cores.
+How many CommP calculations the node runs at once. The default, `0`, sizes it at each start from the CPU
+quota of the process: CommP gets half of it, at three cores per calculation, and at least one task runs.
 
-- **Higher values**: Faster throughput when many blobs arrive simultaneously, but higher CPU usage
-- **Lower values**: Reduced CPU load, but blobs queue longer during high ingest periods
+| CPU quota | Default `max_tasks` |
+|-----------|---------------------|
+| 1 to 11   | 1                   |
+| 16        | 2                   |
+| 32        | 5                   |
+| 64        | 10                  |
 
-### `job_queue.retries`
+The quota is Go's `GOMAXPROCS`, which follows a container's CPU limit (Docker's `cpus`, a Kubernetes CPU
+limit) and otherwise counts every core of the host. Piri logs the value in force at startup
+(`commp task concurrency`) and exports it as `piri_pdp_commp_max_tasks`.
 
-Maximum retry attempts before a blob is moved to the dead-letter queue.
+Leave it at `0` unless measurement says otherwise. A higher value finishes a burst of due blobs sooner and
+takes CPU from uploads and retrievals while it runs; `piri_pdp_commp_claimed_blobs_oldest_seconds` (see
+[Monitoring](../../../operator-guide/monitoring.md#aggregation-pipeline-health)) shows whether the cap keeps up.
 
-### `job_queue.retry_delay`
+### `job_queue.workers`, `job_queue.retries`, `job_queue.retry_delay`
 
-Wait time between retry attempts after a failure.
+Not read. CommP runs as a task engine task whose concurrency [`max_tasks`](#max_tasks) sets. `piri init`
+still writes these keys, `workers` from the core count of the machine it runs on.
 
 ## TOML
 
 ```toml
 [pdp.aggregation.commp]
 delay = "1h"       # Hold accepted blobs before CommP; "0s" disables
+max_tasks = 4      # CommP calculations at once; 0 or absent sizes it from the CPU quota
 
 [pdp.aggregation.commp.job_queue]
-workers = 4        # Limit to 4 cores for shared environments
-retries = 50
-retry_delay = "10s"
+workers = 4        # Not read
+retries = 50       # Not read
+retry_delay = "10s" # Not read
 ```

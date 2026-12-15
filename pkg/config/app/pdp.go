@@ -107,7 +107,10 @@ type AggregationConfig struct {
 type CommpConfig struct {
 	// Delay is how long an accepted blob waits before its commP is computed
 	// and it enters aggregation. Zero means no delay.
-	Delay    time.Duration
+	Delay time.Duration
+	// MaxTasks caps how many commP calculations run at once. Zero sizes it
+	// from the CPU quota, see commp.MaxTasks.
+	MaxTasks uint
 	JobQueue JobQueueConfig
 }
 

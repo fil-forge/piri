@@ -67,6 +67,7 @@ max_padded_size = 2048
 
 [pdp.aggregation.commp]
 delay = "37m"
+max_tasks = 5
 
 [pdp.aggregation.commp.job_queue]
 workers = 97
