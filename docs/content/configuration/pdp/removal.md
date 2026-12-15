@@ -18,7 +18,7 @@ So the sweep sends a proof set at most one batch per proving period:
 - A proof set with deletions still queued on chain gets no new batch until they are processed. This includes deletions scheduled through the `RemoveRoot` API.
 - A proof set whose challenge window has closed gets no new batch until Curio has scheduled its next proving period. Curio processes the queue in that gap, and a batch sent then would hold up the next period again.
 
-A proof set therefore removes at most `max_batch_size` roots per proving period. Released blobs over the limit stay queued and keep their bytes until a later sweep schedules their roots.
+A proof set therefore removes at most `max_batch_size` roots per proving period. Released blobs over the limit stay queued and keep their bytes until a later sweep schedules their roots. `piri_pdp_pending_piece_removals` and `piri_pdp_pending_piece_removals_oldest_seconds` show the backlog (see [Monitoring](../../operator-guide/monitoring.md)).
 
 ## Fields
 
