@@ -83,7 +83,7 @@ Gas fee limit configuration. Set per-message-type maximums to defer on-chain mes
 
 ### [removal](removal.md)
 
-On-chain removal limits. Caps how many roots a proof set removes per proving period, so queued deletions do not hold up proving.
+On-chain removal of released blobs. Sets how many roots go in one `schedulePieceDeletions` transaction.
 
 ### [aggregation](aggregation/index.md)
 

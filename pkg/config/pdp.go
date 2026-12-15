@@ -93,9 +93,8 @@ type PDPServiceConfig struct {
 // RemovalConfig bounds how the removal sweep schedules on-chain piece
 // deletions.
 type RemovalConfig struct {
-	// MaxBatchSize is the most pieces the sweep schedules for deletion from
-	// one data set in one schedulePieceDeletions transaction, and so per
-	// proving period. Zero means the default.
+	// MaxBatchSize is the most pieces the sweep schedules for deletion in one
+	// schedulePieceDeletions transaction. Zero means the default.
 	MaxBatchSize uint `mapstructure:"max_batch_size" toml:"max_batch_size,omitempty"`
 }
 

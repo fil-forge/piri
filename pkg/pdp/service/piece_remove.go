@@ -65,10 +65,11 @@ func (p *PDPService) RemovePiece(ctx context.Context, blob multihash.Multihash) 
 //     watcher settles them.
 //  4. A blob whose piece is live on-chain rides the root lifecycle: roots
 //     whose every sub-piece is pending removal are retired, a data set's
-//     roots together in one schedulePieceDeletions transaction that stamps
-//     rm_message_hash (see scheduleRootRetirements for how many go per
-//     sweep). Curio then either confirms the deletion (removed=TRUE) or
-//     clears the stamp on a failed transaction, which reschedules it here.
+//     roots together in schedulePieceDeletions transactions that stamp
+//     rm_message_hash (see scheduleRootRetirements for when they go and how
+//     they are split). Curio then either confirms the deletion
+//     (removed=TRUE) or clears the stamp on a failed transaction, which
+//     reschedules it here.
 //     Roots with any live sub-piece keep being proven — and the pending
 //     blob's bytes retained — until the whole root is retirable.
 //  5. Once nothing on-chain or in-pipeline references the piece, the blob
@@ -261,24 +262,17 @@ func (p *PDPService) processPendingRemovals(ctx context.Context, chain removalCh
 }
 
 // scheduleRootRetirements schedules the deletion of a data set's retirable
-// roots in one schedulePieceDeletions transaction, at most
-// RemovalConfig.MaxBatchSize of them, lowest piece ID first.
+// roots, lowest piece ID first, in schedulePieceDeletions transactions of at
+// most RemovalConfig.MaxBatchSize pieces each.
 //
 // PDPVerifier refuses nextProvingPeriod while deletions are queued, and
-// Curio drains the queue only after the challenge window closes, 100
-// deletions per transaction. So nothing is scheduled for a data set:
-//
-//   - while it has deletions in flight: rows stamped with rm_message_hash and
-//     not yet removed, whichever path scheduled them;
-//   - between the close of its challenge window and the scheduling of its
-//     next proving period, the gap in which Curio drains the queue and then
-//     sends nextProvingPeriod. Curio marks drained rows removed before it
-//     sends nextProvingPeriod, so a batch sent in the gap would block it
-//     again. The test is the one Curio uses to pick data sets for
-//     nextProvingPeriod.
-//
-// A data set thus gets at most one batch per proving period. Roots left over
-// wait for a later sweep, with their blobs' bytes still stored.
+// Curio drains the queue only after the challenge window closes. Curio marks
+// drained rows removed before it sends nextProvingPeriod, so nothing is
+// scheduled for a data set between the close of its challenge window and the
+// scheduling of its next proving period: a batch sent in that gap would
+// block nextProvingPeriod again. The test is the one Curio uses to pick data
+// sets for nextProvingPeriod. Roots held back wait for a later sweep, with
+// their blobs' bytes still stored.
 func (p *PDPService) scheduleRootRetirements(ctx context.Context, send sendPieceDeletionsFunc, head int64, dataSet int64, pieceIDs []int64) error {
 	var proveAt, challengeWindow *int64
 	if err := p.db.QueryRow(ctx, `
@@ -292,34 +286,20 @@ func (p *PDPService) scheduleRootRetirements(ctx context.Context, send sendPiece
 		return nil
 	}
 
-	var inFlight int
-	if err := p.db.QueryRow(ctx, `
-		SELECT count(DISTINCT piece_id) FROM pdp_data_set_pieces
-		WHERE data_set = $1 AND rm_message_hash IS NOT NULL AND removed = FALSE
-	`, dataSet).Scan(&inFlight); err != nil {
-		return fmt.Errorf("counting in-flight deletions in data set %d: %w", dataSet, err)
-	}
-	if inFlight > 0 {
-		log.Infow("holding piece deletions until the data set's queued deletions are drained",
-			"dataSet", dataSet, "inFlight", inFlight, "waiting", len(pieceIDs))
-		return nil
-	}
-
 	slices.Sort(pieceIDs)
-	batch := pieceIDs
-	if maxBatch := p.removalMaxBatchSize(); len(batch) > maxBatch {
-		batch = batch[:maxBatch]
+	for batch := range slices.Chunk(pieceIDs, p.removalMaxBatchSize()) {
+		ids := make([]uint64, len(batch))
+		for i, id := range batch {
+			ids[i] = uint64(id)
+		}
+		txHash, err := p.schedulePieceDeletions(ctx, send, uint64(dataSet), ids)
+		if err != nil {
+			// The roots not sent stay unstamped, and the next sweep retries
+			// them.
+			return fmt.Errorf("scheduling deletion of %d pieces from data set %d: %w", len(ids), dataSet, err)
+		}
+		log.Infow("scheduled on-chain piece deletions", "dataSet", dataSet, "pieces", len(ids), "tx", txHash)
 	}
-	ids := make([]uint64, len(batch))
-	for i, id := range batch {
-		ids[i] = uint64(id)
-	}
-	txHash, err := p.schedulePieceDeletions(ctx, send, uint64(dataSet), ids)
-	if err != nil {
-		return fmt.Errorf("scheduling deletion of %d pieces from data set %d: %w", len(ids), dataSet, err)
-	}
-	log.Infow("scheduled on-chain piece deletions",
-		"dataSet", dataSet, "pieces", len(ids), "deferred", len(pieceIDs)-len(ids), "tx", txHash)
 	return nil
 }
 

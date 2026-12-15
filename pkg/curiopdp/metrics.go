@@ -502,7 +502,7 @@ func startPDPMetrics(ctx context.Context, meter metric.Meter, head *chainHead, s
 
 	removalsPending, err := meter.Int64ObservableGauge(
 		"piri_pdp_pending_piece_removals",
-		metric.WithDescription("Released blobs whose removal has not finished (pdp_pending_piece_removals). Their bytes stay stored until the pipeline lets go of them and, for a blob proven on chain, its root is removed. The removal sweep schedules at most pdp.removal.max_batch_size roots per proof set per proving period, so a bulk release drains over several periods"),
+		metric.WithDescription("Released blobs whose removal has not finished (pdp_pending_piece_removals). Their bytes stay stored until the pipeline lets go of them and, for a blob proven on chain, its root is removed."),
 		metric.WithUnit("{blob}"),
 	)
 	if err != nil {

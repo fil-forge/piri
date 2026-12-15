@@ -243,16 +243,6 @@ func (w *removalWorld) seedReleasedRoot(t *testing.T, dataSet, pieceID int64) mu
 	return blob
 }
 
-// confirmDeletions marks every scheduled deletion removed, as Curio does
-// once processPieceDeletions has drained them.
-func (w *removalWorld) confirmDeletions(t *testing.T) {
-	t.Helper()
-	_, err := w.db.Exec(t.Context(), `
-		UPDATE pdp_data_set_pieces SET removed = TRUE WHERE rm_message_hash IS NOT NULL
-	`)
-	require.NoError(t, err)
-}
-
 // count returns the row count of a table. harmonyquery only accepts literal
 // query strings, hence the switch.
 func (w *removalWorld) count(t *testing.T, table string) int {
@@ -713,11 +703,9 @@ func TestSweep_BatchStampsEveryPiece(t *testing.T) {
 	}, stamps)
 }
 
-// TestSweep_CapsBatchSize: the sweep schedules at most
-// RemovalConfig.MaxBatchSize roots per data set; the rest wait, with their
-// bytes stored, and go out once the first batch has been drained and the
-// next proving period scheduled.
-func TestSweep_CapsBatchSize(t *testing.T) {
+// TestSweep_SplitsIntoTransactions: a data set with more retirable roots
+// than RemovalConfig.MaxBatchSize gets several transactions in one sweep.
+func TestSweep_SplitsIntoTransactions(t *testing.T) {
 	w := setupRemovalTest(t)
 	w.svc.cfg.Removal.MaxBatchSize = 2
 	for _, pieceID := range []int64{1, 2, 3} {
@@ -726,8 +714,6 @@ func TestSweep_CapsBatchSize(t *testing.T) {
 
 	var sent []sentDeletions
 	require.NoError(t, w.svc.processPendingRemovals(t.Context(), recordingSend(&sent)))
-	w.confirmDeletions(t)
-	require.NoError(t, w.svc.processPendingRemovals(t.Context(), recordingSend(&sent)))
 
 	require.Equal(t, []sentDeletions{
 		{DataSet: 1, PieceIDs: []uint64{1, 2}},
@@ -735,25 +721,10 @@ func TestSweep_CapsBatchSize(t *testing.T) {
 	}, sent)
 }
 
-// TestSweep_CappedRootKeepsBytes: a blob whose root did not fit in the batch
-// keeps its bytes and its pending removal.
-func TestSweep_CappedRootKeepsBytes(t *testing.T) {
-	w := setupRemovalTest(t)
-	w.svc.cfg.Removal.MaxBatchSize = 1
-	w.seedReleasedRoot(t, 1, 1)
-	leftOver := w.seedReleasedRoot(t, 1, 2)
-
-	var sent []sentDeletions
-	require.NoError(t, w.svc.processPendingRemovals(t.Context(), recordingSend(&sent)))
-
-	_, err := w.bs.Get(t.Context(), leftOver)
-	require.NoError(t, err, "bytes of a root left out of the batch are kept")
-}
-
-// TestSweep_HoldsWhileDeletionsInFlight: a data set with deletions still
-// queued on chain gets no new batch, whichever path scheduled them; other
-// data sets are not held.
-func TestSweep_HoldsWhileDeletionsInFlight(t *testing.T) {
+// TestSweep_SchedulesWhileDeletionsInFlight: deletions already queued on
+// chain do not hold back new ones; Curio drains them all together after the
+// challenge window closes.
+func TestSweep_SchedulesWhileDeletionsInFlight(t *testing.T) {
 	w := setupRemovalTest(t)
 	// Piece 9 of data set 1 was scheduled for deletion, for example through
 	// the RemoveRoot HTTP API, and Curio has not drained it yet.
@@ -769,36 +740,30 @@ func TestSweep_HoldsWhileDeletionsInFlight(t *testing.T) {
 	`)
 	require.NoError(t, err)
 	w.seedReleasedRoot(t, 1, 1)
-	w.seedReleasedRoot(t, 2, 1)
 
 	var sent []sentDeletions
 	require.NoError(t, w.svc.processPendingRemovals(t.Context(), recordingSend(&sent)))
 
-	require.Equal(t, []sentDeletions{{DataSet: 2, PieceIDs: []uint64{1}}}, sent)
+	require.Equal(t, []sentDeletions{{DataSet: 1, PieceIDs: []uint64{1}}}, sent)
 }
 
-// TestSweep_ResumesAfterDrain: once Curio has drained the queued deletions
-// and scheduled the next proving period, the held data set gets its batch.
-func TestSweep_ResumesAfterDrain(t *testing.T) {
+// TestSweep_ResumesOnceNextPeriodScheduled: a data set held after its
+// challenge window closed gets its batch once Curio has scheduled the next
+// proving period.
+func TestSweep_ResumesOnceNextPeriodScheduled(t *testing.T) {
 	w := setupRemovalTest(t)
 	w.seedReleasedRoot(t, 1, 1)
-	w.seedReleasedRoot(t, 1, 2)
-	_, err := w.db.Exec(t.Context(), `
-		INSERT INTO message_waits_eth (signed_tx_hash, tx_status) VALUES ('0xinflight', 'confirmed')
-	`)
-	require.NoError(t, err)
-	_, err = w.db.Exec(t.Context(), `
-		UPDATE pdp_data_set_pieces SET rm_message_hash = '0xinflight' WHERE piece_id = 1
-	`)
+	_, err := w.db.Exec(t.Context(), `UPDATE pdp_data_sets SET prove_at_epoch = 980`)
 	require.NoError(t, err)
 
 	var sent []sentDeletions
 	require.NoError(t, w.svc.processPendingRemovals(t.Context(), recordingSend(&sent)))
-	require.Empty(t, sent, "held while piece 1 is queued")
-	w.confirmDeletions(t)
+	require.Empty(t, sent, "held while the next period is not scheduled")
+	_, err = w.db.Exec(t.Context(), `UPDATE pdp_data_sets SET prove_at_epoch = 1000`)
+	require.NoError(t, err)
 	require.NoError(t, w.svc.processPendingRemovals(t.Context(), recordingSend(&sent)))
 
-	require.Equal(t, []sentDeletions{{DataSet: 1, PieceIDs: []uint64{2}}}, sent)
+	require.Equal(t, []sentDeletions{{DataSet: 1, PieceIDs: []uint64{1}}}, sent)
 }
 
 // TestSweep_HoldsUntilNextPeriodScheduled: between the close of a data
