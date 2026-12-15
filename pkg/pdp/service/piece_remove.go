@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -90,6 +92,7 @@ func (p *PDPService) processPendingRemovals(ctx context.Context, removeRoot func
 		return fmt.Errorf("listing pending removals: %w", err)
 	}
 	if len(pending) == 0 {
+		p.removals.sweep(ctx, 0, 0)
 		return nil
 	}
 
@@ -227,6 +230,9 @@ func (p *PDPService) processPendingRemovals(ctx context.Context, removeRoot func
 	}
 
 	// Retire roots whose every live sub-piece belongs to a pending removal.
+	// shortcut: a pass that fails on a root leaves its bytes out of
+	// retainedBytes; fine for a trend, recount per root if alerting on it.
+	var retainedBytes, retired int64
 	for k, subs := range pendingSubs {
 		var total int
 		if err := p.db.QueryRow(ctx, `
@@ -237,16 +243,31 @@ func (p *PDPService) processPendingRemovals(ctx context.Context, removeRoot func
 			continue
 		}
 		if len(subs) < total {
-			continue // root still has live sub-pieces; keep proving it
+			// The root still has live sub-pieces, so it keeps being proven,
+			// and the released ones' bytes with it.
+			var size int64
+			if err := p.db.QueryRow(ctx, `
+				SELECT COALESCE(sum(sub_piece_size), 0) FROM (
+					SELECT DISTINCT sub_piece, sub_piece_size FROM pdp_data_set_pieces
+					WHERE data_set = $1 AND piece_id = $2 AND removed = FALSE AND sub_piece = ANY($3)
+				) released
+			`, k.dataSet, k.pieceID, slices.Collect(maps.Keys(subs))).Scan(&size); err != nil {
+				errs = errors.Join(errs, fmt.Errorf("sizing released sub-pieces of piece %d: %w", k.pieceID, err))
+				continue
+			}
+			retainedBytes += size
+			continue
 		}
 		txHash, err := removeRoot(ctx, uint64(k.dataSet), uint64(k.pieceID))
 		if err != nil {
 			errs = errors.Join(errs, fmt.Errorf("removing piece %d from data set %d: %w", k.pieceID, k.dataSet, err))
 			continue
 		}
+		retired++
 		log.Infow("scheduled on-chain piece deletion",
 			"dataSet", k.dataSet, "pieceID", k.pieceID, "tx", txHash)
 	}
+	p.removals.sweep(ctx, retainedBytes, retired)
 	return errs
 }
 

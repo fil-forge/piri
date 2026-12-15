@@ -540,6 +540,75 @@ func TestSweep_LiveSubPieceRetained(t *testing.T) {
 	require.NoError(t, err, "bytes retained until the deletion is confirmed")
 }
 
+// sweepMetrics points w's removal metrics at a manual reader, and returns a
+// collect that reads the retained bytes gauge and the retired roots counter.
+func (w *removalWorld) sweepMetrics(t *testing.T) (collect func() (retainedBytes, retired int64)) {
+	t.Helper()
+	reader := sdkmetric.NewManualReader()
+	provider := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
+	t.Cleanup(func() { _ = provider.Shutdown(context.Background()) })
+	removals, err := newRemovalMetrics(provider.Meter("test"))
+	require.NoError(t, err)
+	w.svc.removals = removals
+	return func() (retainedBytes, retired int64) {
+		var rm metricdata.ResourceMetrics
+		require.NoError(t, reader.Collect(t.Context(), &rm))
+		for _, sm := range rm.ScopeMetrics {
+			for _, m := range sm.Metrics {
+				switch m.Name {
+				case "piri_pdp_removed_retained_bytes":
+					retainedBytes = m.Data.(metricdata.Gauge[int64]).DataPoints[0].Value
+				case "piri_pdp_roots_retired":
+					retired = m.Data.(metricdata.Sum[int64]).DataPoints[0].Value
+				}
+			}
+		}
+		return retainedBytes, retired
+	}
+}
+
+// seedSharedRoot aggregates two blobs under one root, piece 7, and returns
+// them.
+func (w *removalWorld) seedSharedRoot(t *testing.T) (blobA, blobB multihash.Multihash) {
+	t.Helper()
+	blobA, blobB = mustMultihash(t, "blob-a"), mustMultihash(t, "blob-b")
+	commpA2, commpA1 := testPiece(t, "piece-a")
+	commpB2, commpB1 := testPiece(t, "piece-b")
+	_, rootV1 := testPiece(t, "root-ab")
+	require.NoError(t, w.bs.Put(t.Context(), blobA, 5, bytes.NewReader([]byte("dataA"))))
+	require.NoError(t, w.bs.Put(t.Context(), blobB, 5, bytes.NewReader([]byte("dataB"))))
+	w.seedMapping(t, blobA, commpA2, commpA1)
+	w.seedMapping(t, blobB, commpB2, commpB1)
+	w.seedPieceRow(t, 7, rootV1, commpA1, 0, w.seedParkedChain(t, commpA2))
+	w.seedPieceRow(t, 7, rootV1, commpB1, 1024, w.seedParkedChain(t, commpB2))
+	return blobA, blobB
+}
+
+func TestSweep_ReportsTheReleasedBytesARootWithALiveSubPieceKeeps(t *testing.T) {
+	w := setupRemovalTest(t)
+	collect := w.sweepMetrics(t)
+	blobA, _ := w.seedSharedRoot(t)
+	require.NoError(t, w.svc.RemovePiece(t.Context(), blobA))
+
+	require.NoError(t, w.svc.processPendingRemovals(t.Context(), noopRemoveRoot))
+
+	retainedBytes, retired := collect()
+	require.Equal(t, [2]int64{1024, 0}, [2]int64{retainedBytes, retired}, "retained bytes (the padded size seedPieceRow writes) and retired roots")
+}
+
+func TestSweep_CountsARootRetiredOnceEverySubPieceIsReleased(t *testing.T) {
+	w := setupRemovalTest(t)
+	collect := w.sweepMetrics(t)
+	blobA, blobB := w.seedSharedRoot(t)
+	require.NoError(t, w.svc.RemovePiece(t.Context(), blobA))
+	require.NoError(t, w.svc.RemovePiece(t.Context(), blobB))
+
+	require.NoError(t, w.svc.processPendingRemovals(t.Context(), noopRemoveRoot))
+
+	retainedBytes, retired := collect()
+	require.Equal(t, [2]int64{0, 1}, [2]int64{retainedBytes, retired}, "retained bytes and retired roots")
+}
+
 // TestSweep_FinalizesAfterRemovalConfirmed: once NextProvingPeriod confirms
 // the deletion (removed=TRUE), the sweep finalizes — bytes, parked chain,
 // mapping, piece rows, and the pending row all released.

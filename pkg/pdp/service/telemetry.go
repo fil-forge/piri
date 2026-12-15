@@ -54,6 +54,45 @@ func newPipelineCancelMetrics(meter metric.Meter) (*pipelineCancelMetrics, error
 	return &pipelineCancelMetrics{cancelled: cancelled, age: age}, nil
 }
 
+// removalMetrics shows what a removal costs once its blob is in an
+// aggregate: the bytes a root keeps proving after their blobs were released,
+// because another sub-piece of the root is still live, and the on-chain
+// retirements of roots whose every sub-piece was released.
+type removalMetrics struct {
+	retainedBytes metric.Int64Gauge
+	retired       metric.Int64Counter
+}
+
+func newRemovalMetrics(meter metric.Meter) (*removalMetrics, error) {
+	retainedBytes, err := meter.Int64Gauge(
+		"piri_pdp_removed_retained_bytes",
+		metric.WithDescription("Padded bytes of released blobs still stored and proven because their aggregate root holds a live sub-piece, as of the last removal sweep"),
+		metric.WithUnit("By"),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("create removed retained bytes gauge: %w", err)
+	}
+	retired, err := meter.Int64Counter(
+		"piri_pdp_roots_retired",
+		metric.WithDescription("Aggregate roots the removal sweep scheduled for on-chain deletion, every sub-piece of each released"),
+		metric.WithUnit("{root}"),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("create roots retired counter: %w", err)
+	}
+	return &removalMetrics{retainedBytes: retainedBytes, retired: retired}, nil
+}
+
+// sweep records one removal sweep: the bytes it left in roots that stay, and
+// the roots it retired. A nil receiver records nothing.
+func (m *removalMetrics) sweep(ctx context.Context, retainedBytes, retired int64) {
+	if m == nil {
+		return
+	}
+	m.retainedBytes.Record(ctx, retainedBytes)
+	m.retired.Add(ctx, retired)
+}
+
 // record counts one cancelled row. A nil receiver records nothing, so a
 // service built without metrics (tests) needs no guard at the call site.
 func (m *pipelineCancelMetrics) record(ctx context.Context, age time.Duration, hashed bool) {

@@ -74,6 +74,9 @@ type PDPService struct {
 	// cancels counts the pipeline rows the removal sweep cancels; nil records
 	// nothing.
 	cancels *pipelineCancelMetrics
+	// removals records what removals of aggregated blobs cost; nil records
+	// nothing.
+	removals *removalMetrics
 
 	name string
 
@@ -128,7 +131,12 @@ func New(
 	registryContract smartcontracts.Registry,
 	pieceSize piecesize.Policy,
 ) (*PDPService, error) {
-	cancels, err := newPipelineCancelMetrics(otel.GetMeterProvider().Meter("github.com/fil-forge/piri/pkg/pdp/service"))
+	meter := otel.GetMeterProvider().Meter("github.com/fil-forge/piri/pkg/pdp/service")
+	cancels, err := newPipelineCancelMetrics(meter)
+	if err != nil {
+		return nil, err
+	}
+	removals, err := newRemovalMetrics(meter)
 	if err != nil {
 		return nil, err
 	}
@@ -139,6 +147,7 @@ func New(
 		address:          cfg.OwnerAddress,
 		db:               db,
 		cancels:          cancels,
+		removals:         removals,
 		name:             string(label),
 		pieceResolver:    resolver,
 		pieceReader:      reader,
