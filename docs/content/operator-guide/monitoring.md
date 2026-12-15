@@ -143,8 +143,8 @@ one that confirms a proof landed.
 | `piri_pdp_proofset_deletion_drain_queued_timestamp_seconds` | unix seconds | `proof_set` | When the proof set was queued to drain its scheduled piece removals with `processPieceDeletions` (`pdpv0_deletion_drain.created_at`). PDPVerifier 3.5.0 rejects `nextProvingPeriod` while removals are queued, so a drain still queued after a proving period means proving is blocked on it. Absent when no drain is queued |
 | `piri_pdp_proofset_untracked_add_pieces_confirmed_epoch` | epoch | `proof_set` | The epoch at which the proof set's oldest `addPieces` transaction that succeeded on chain, but whose pieces Curio has not recorded from its receipt, was confirmed (`pdp_data_set_piece_adds` with `add_message_ok` true and `pieces_added` false). Curio records an add on the next chain head, so a value more than a few epochs behind the head means it cannot read the receipt, for example after a contract upgrade adds an event its parser does not know. A new proof set is not scheduled for proving until its first add is recorded, so none of the schedule-based alerts see this. Absent when there is none |
 | `piri_pdp_proof_cache_pending_oldest_seconds` | seconds | | How long ago the oldest parked piece above 32 MiB padded that still has no proof cache layer was parked, whether or not a `PDPv0_SaveCache` task has claimed it. Curio proves a sub-piece of that size only from its layer, so a piece in a proof set without one fails every proof. A layer is normally built within minutes of parking; 0 when none waits. The age counts from parking, not from when the piece was queued, so when Curio queues an older piece to rebuild a layer that failed validation, the gauge jumps to that piece's age until the rebuild finishes |
-| `piri_pdp_pending_piece_removals` | count | | Released blobs still in `pdp_pending_piece_removals`. A blob waits there while the pipeline still uses it and, when it is proven on chain, until its root is removed from the proof set. The removal sweep holds a proof set's roots back between the close of its challenge window and its next proving period (see [removal](../configuration/pdp/removal.md)), so a blob normally clears within a proving period of being released |
-| `piri_pdp_pending_piece_removals_oldest_seconds` | seconds | | How long ago the oldest blob still in `pdp_pending_piece_removals` was released; 0 when none waits. It grows by a proving period for every batch a bulk release needs ahead of it |
+| `piri_pdp_pending_piece_removals` | count | | Released blobs still in `pdp_pending_piece_removals`. A blob waits there while the pipeline still uses it and, when it is proven on chain, until its root is removed from the proof set. A root is removed only once every blob aggregated into it has been released, so a blob that shares its root with live blobs stays here until they are released too, and the count does not return to 0 on a node that aggregates. Watch it for a sudden rise after a bulk release, which clears once the sweep has scheduled the roots and Curio has drained them (see [removal](../configuration/pdp/removal.md)) |
+| `piri_pdp_pending_piece_removals_oldest_seconds` | seconds | | How long ago the oldest blob still in `pdp_pending_piece_removals` was released; 0 when none waits. A blob waiting on live blobs in its root keeps this growing, so it is no basis for an alert on a node that aggregates |
 | `piri_pdp_task_last_success_timestamp_seconds` | unix seconds | `task_name` | When a run of `PDPv0_Prove`, `PDPv0_ProvPeriod`, `PDPv0_InitPP` or `PDPv0_ProcDel` last finished on this node without a retryable error. For `PDPv0_Prove` that includes runs that woke too late, found proving disabled, or had their proof rejected: it shows the task is running, not that proofs are landing |
 
 The names above are what Prometheus sees when the OTLP metrics pass through a
@@ -275,13 +275,6 @@ piri_pdp_proofset_untracked_add_pieces_confirmed_epoch{job="forge/piri"}
 # the rule a `for` of several minutes: a layer Curio rebuilds after it failed
 # validation reads as the piece's full age from the start.
 piri_pdp_proof_cache_pending_oldest_seconds{job="forge/piri"} > 1800
-
-# Removal backlog not clearing: a released blob has waited more than 3 days for
-# its removal. A blob normally clears within a proving period of its release,
-# so one that waits this long points at a stuck pipeline row, a removal that
-# keeps failing, or a proof set whose proving periods are not advancing. Check
-# logs for the PDPRemoveSweep task.
-piri_pdp_pending_piece_removals_oldest_seconds{job="forge/piri"} > 3 * 24 * 3600
 
 # Prove task not running: no PDPv0_Prove run has finished in 1.5 proving
 # periods. This shows the task engine has stopped proving altogether; it says
@@ -490,7 +483,6 @@ Recommended alerts:
 | Deletion drain queued for over a proving period (`piri_pdp_proofset_deletion_drain_queued_timestamp_seconds`) | Critical | Check logs for the `PDPv0_ProcDel` task and its `processPieceDeletions` transactions |
 | Untracked add pieces for over 20 epochs (`piri_pdp_proofset_untracked_add_pieces_confirmed_epoch`) | Warning | Check logs for warnings about extracting pieces from the `addPieces` receipt |
 | A piece has waited over 30 minutes for its proof cache layer (`piri_pdp_proof_cache_pending_oldest_seconds`) | Warning | Check logs for the `PDPv0_SaveCache` task and its blobstore reads |
-| A released blob has waited over 3 days for its removal (`piri_pdp_pending_piece_removals_oldest_seconds`) | Warning | Check logs for the `PDPRemoveSweep` task and the proof set's proving schedule |
 | Disk space <10% free | Warning | Expand storage or clean up |
 | Disk space <5% free | Critical | Immediate action required |
 | Failed jobs accumulating | Warning | Check logs for root cause |
