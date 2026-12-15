@@ -57,40 +57,48 @@ func newPipelineCancelMetrics(meter metric.Meter) (*pipelineCancelMetrics, error
 // removalMetrics shows what a removal costs once its blob is in an
 // aggregate: the bytes a root keeps proving after their blobs were released,
 // because another sub-piece of the root is still live, and the on-chain
-// retirements of roots whose every sub-piece was released.
+// deletions of roots whose every sub-piece was released.
 type removalMetrics struct {
 	retainedBytes metric.Int64Gauge
-	retired       metric.Int64Counter
+	scheduled     metric.Int64Counter
 }
 
 func newRemovalMetrics(meter metric.Meter) (*removalMetrics, error) {
 	retainedBytes, err := meter.Int64Gauge(
-		"piri_pdp_removed_retained_bytes",
-		metric.WithDescription("Padded bytes of released blobs still stored and proven because their aggregate root holds a live sub-piece, as of the last removal sweep"),
+		"piri_pdp_pending_removal_retained_bytes",
+		metric.WithDescription("Padded bytes of blobs pending removal still stored and proven because their aggregate root holds a live sub-piece, as of the last removal sweep; each sub-piece counted once"),
 		metric.WithUnit("By"),
 	)
 	if err != nil {
-		return nil, fmt.Errorf("create removed retained bytes gauge: %w", err)
+		return nil, fmt.Errorf("create pending removal retained bytes gauge: %w", err)
 	}
-	retired, err := meter.Int64Counter(
-		"piri_pdp_roots_retired",
-		metric.WithDescription("Aggregate roots the removal sweep scheduled for on-chain deletion, every sub-piece of each released"),
+	scheduled, err := meter.Int64Counter(
+		"piri_pdp_root_deletions_scheduled",
+		metric.WithDescription("On-chain deletions the removal sweep scheduled for aggregate roots whose every sub-piece was released; a failed deletion is scheduled, and counted, again"),
 		metric.WithUnit("{root}"),
 	)
 	if err != nil {
-		return nil, fmt.Errorf("create roots retired counter: %w", err)
+		return nil, fmt.Errorf("create root deletions scheduled counter: %w", err)
 	}
-	return &removalMetrics{retainedBytes: retainedBytes, retired: retired}, nil
+	return &removalMetrics{retainedBytes: retainedBytes, scheduled: scheduled}, nil
 }
 
-// sweep records one removal sweep: the bytes it left in roots that stay, and
-// the roots it retired. A nil receiver records nothing.
-func (m *removalMetrics) sweep(ctx context.Context, retainedBytes, retired int64) {
+// recordRetained sets the bytes released blobs leave in roots that stay. A
+// nil receiver records nothing.
+func (m *removalMetrics) recordRetained(ctx context.Context, bytes int64) {
 	if m == nil {
 		return
 	}
-	m.retainedBytes.Record(ctx, retainedBytes)
-	m.retired.Add(ctx, retired)
+	m.retainedBytes.Record(ctx, bytes)
+}
+
+// addScheduled counts one root deletion scheduled. A nil receiver records
+// nothing.
+func (m *removalMetrics) addScheduled(ctx context.Context) {
+	if m == nil {
+		return
+	}
+	m.scheduled.Add(ctx, 1)
 }
 
 // record counts one cancelled row. A nil receiver records nothing, so a

@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"maps"
-	"slices"
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -92,7 +90,7 @@ func (p *PDPService) processPendingRemovals(ctx context.Context, removeRoot func
 		return fmt.Errorf("listing pending removals: %w", err)
 	}
 	if len(pending) == 0 {
-		p.removals.sweep(ctx, 0, 0)
+		p.removals.recordRetained(ctx, 0)
 		return nil
 	}
 
@@ -230,9 +228,6 @@ func (p *PDPService) processPendingRemovals(ctx context.Context, removeRoot func
 	}
 
 	// Retire roots whose every live sub-piece belongs to a pending removal.
-	// shortcut: a pass that fails on a root leaves its bytes out of
-	// retainedBytes; fine for a trend, recount per root if alerting on it.
-	var retainedBytes, retired int64
 	for k, subs := range pendingSubs {
 		var total int
 		if err := p.db.QueryRow(ctx, `
@@ -243,32 +238,68 @@ func (p *PDPService) processPendingRemovals(ctx context.Context, removeRoot func
 			continue
 		}
 		if len(subs) < total {
-			// The root still has live sub-pieces, so it keeps being proven,
-			// and the released ones' bytes with it.
-			var size int64
-			if err := p.db.QueryRow(ctx, `
-				SELECT COALESCE(sum(sub_piece_size), 0) FROM (
-					SELECT DISTINCT sub_piece, sub_piece_size FROM pdp_data_set_pieces
-					WHERE data_set = $1 AND piece_id = $2 AND removed = FALSE AND sub_piece = ANY($3)
-				) released
-			`, k.dataSet, k.pieceID, slices.Collect(maps.Keys(subs))).Scan(&size); err != nil {
-				errs = errors.Join(errs, fmt.Errorf("sizing released sub-pieces of piece %d: %w", k.pieceID, err))
-				continue
-			}
-			retainedBytes += size
-			continue
+			continue // Still has live sub-pieces; keep proving.
 		}
 		txHash, err := removeRoot(ctx, uint64(k.dataSet), uint64(k.pieceID))
 		if err != nil {
 			errs = errors.Join(errs, fmt.Errorf("removing piece %d from data set %d: %w", k.pieceID, k.dataSet, err))
 			continue
 		}
-		retired++
+		p.removals.addScheduled(ctx)
 		log.Infow("scheduled on-chain piece deletion",
 			"dataSet", k.dataSet, "pieceID", k.pieceID, "tx", txHash)
 	}
-	p.removals.sweep(ctx, retainedBytes, retired)
+
+	retained, err := p.retainedBytes(ctx)
+	if err != nil {
+		return errors.Join(errs, err)
+	}
+	p.removals.recordRetained(ctx, retained)
 	return errs
+}
+
+// retainedBytes sums the padded sizes of the sub-pieces of blobs pending
+// removal that a root still proves because it holds a live sub-piece. It
+// counts each sub-piece once however many roots hold it, and leaves out roots
+// whose deletion is in flight, which release their bytes on confirmation.
+func (p *PDPService) retainedBytes(ctx context.Context) (int64, error) {
+	var mappings []struct {
+		Commp string `db:"commp"`
+	}
+	if err := p.db.Select(ctx, &mappings, `
+		SELECT m.commp FROM pdp_pending_piece_removals r
+		JOIN pdp_piece_mh_to_commp m ON m.mhash = r.digest
+	`); err != nil {
+		return 0, fmt.Errorf("listing commps of pending removals: %w", err)
+	}
+	if len(mappings) == 0 {
+		return 0, nil
+	}
+	// The pdpv0 tables are keyed by the v1 CommP form, which only Go derives.
+	released := make([]string, 0, len(mappings))
+	for _, m := range mappings {
+		v1, err := pieceCIDv1String(m.Commp)
+		if err != nil {
+			return 0, fmt.Errorf("sizing retained bytes: %w", err)
+		}
+		released = append(released, v1)
+	}
+	var size int64
+	if err := p.db.QueryRow(ctx, `
+		SELECT COALESCE(sum(sub_piece_size), 0) FROM (
+			SELECT DISTINCT ON (s.sub_piece) s.sub_piece_size
+			FROM pdp_data_set_pieces s
+			WHERE s.sub_piece = ANY($1) AND s.removed = FALSE AND s.rm_message_hash IS NULL
+			  AND EXISTS (
+				SELECT 1 FROM pdp_data_set_pieces o
+				WHERE o.data_set = s.data_set AND o.piece_id = s.piece_id
+				  AND o.removed = FALSE AND o.sub_piece <> ALL($1)
+			  )
+		) retained
+	`, released).Scan(&size); err != nil {
+		return 0, fmt.Errorf("sizing retained bytes: %w", err)
+	}
+	return size, nil
 }
 
 // blobHasClaims reports whether any space holds an acceptance or allocation
