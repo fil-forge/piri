@@ -87,6 +87,24 @@ type PDPServiceConfig struct {
 	Piece          PieceConfig          `mapstructure:"piece" toml:"piece,omitempty"`
 	Aggregation    AggregationConfig    `mapstructure:"aggregation" toml:"aggregation,omitempty"`
 	Gas            GasConfig            `mapstructure:"gas" toml:"gas,omitempty"`
+	Removal        RemovalConfig        `mapstructure:"removal" toml:"removal,omitempty"`
+}
+
+// RemovalConfig bounds how the removal sweep schedules on-chain piece
+// deletions.
+type RemovalConfig struct {
+	// MaxBatchSize is the most pieces the sweep schedules for deletion from
+	// one data set in one schedulePieceDeletions transaction, and so per
+	// proving period. Zero means the default.
+	MaxBatchSize uint `mapstructure:"max_batch_size" toml:"max_batch_size,omitempty"`
+}
+
+func (r RemovalConfig) ToAppConfig() app.RemovalConfig {
+	maxBatch := r.MaxBatchSize
+	if maxBatch == 0 {
+		maxBatch = app.DefaultRemovalMaxBatchSize
+	}
+	return app.RemovalConfig{MaxBatchSize: maxBatch}
 }
 
 // PieceConfig bounds the size of a single piece this node will accept.
@@ -220,6 +238,7 @@ func (c PDPServiceConfig) ToAppConfig() (app.PDPServiceConfig, error) {
 		Piece:          pieceCfg,
 		Aggregation:    aggregationCfg,
 		Gas:            c.Gas.ToAppConfig(),
+		Removal:        c.Removal.ToAppConfig(),
 	}, nil
 }
 

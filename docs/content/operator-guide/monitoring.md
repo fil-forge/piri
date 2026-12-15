@@ -27,7 +27,7 @@ piri client pdp proofset state
 Watch for:
 
 - **Challenge issued but not proven**: Your node should generate proofs promptly
-- **Fault state**: Indicates a missed challenge window—investigate why
+- **Fault state**: The scheduled challenge window has closed and the next proving period is not scheduled yet. It does not tell whether the last proof landed; investigate why the period has not advanced
 - **Epochs until next challenge**: Shows how much time before the next proof is due
 
 ### Job Queue Health

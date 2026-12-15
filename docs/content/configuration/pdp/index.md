@@ -81,6 +81,10 @@ Maximum piece size. Bounds how large a blob this node accepts, and how much memo
 
 Gas fee limit configuration. Set per-message-type maximums to defer on-chain messages during congestion.
 
+### [removal](removal.md)
+
+On-chain removal limits. Caps how many roots a proof set removes per proving period, so queued deletions do not hold up proving.
+
 ### [aggregation](aggregation/index.md)
 
 Aggregation system configuration.

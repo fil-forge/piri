@@ -4,6 +4,10 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"fmt"
+	"math/big"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -20,6 +24,8 @@ import (
 	blobcmd "github.com/fil-forge/libforge/commands/blob"
 	"github.com/fil-forge/libforge/testutil"
 	"github.com/fil-forge/ucantone/ucan/promise"
+
+	appconfig "github.com/fil-forge/piri/pkg/config/app"
 
 	piritestutil "github.com/fil-forge/piri/pkg/internal/testutil"
 	"github.com/fil-forge/piri/pkg/pdp/types"
@@ -64,21 +70,36 @@ func setupRemovalTest(t *testing.T) *removalWorld {
 	return w
 }
 
-func noopRemoveRoot(context.Context, uint64, uint64) (common.Hash, error) {
-	return common.HexToHash("0xdead"), nil
+// testHead is the chain head the sweep tests see. seedDataSet schedules a
+// proving period whose challenge window is still ahead of it.
+const testHead = 990
+
+func testChainHead(context.Context) (int64, error) { return testHead, nil }
+
+// noopChain is a chain on which every send succeeds.
+var noopChain = removalChain{
+	send: func(context.Context, uint64, []uint64) (common.Hash, error) {
+		return common.HexToHash("0xdead"), nil
+	},
+	head: testChainHead,
 }
 
-// stampingRemoveRoot mimics the real RemoveRoot's side effect: stamping
-// rm_message_hash on every sub-piece row of the retired root.
-func (w *removalWorld) stampingRemoveRoot(t *testing.T, calls *int) func(context.Context, uint64, uint64) (common.Hash, error) {
-	return func(ctx context.Context, dataSet, pieceID uint64) (common.Hash, error) {
-		*calls++
-		_, err := w.db.Exec(ctx, `
-			UPDATE pdp_data_set_pieces SET rm_message_hash = $1
-			WHERE data_set = $2 AND piece_id = $3
-		`, "0xdead", int64(dataSet), int64(pieceID))
-		require.NoError(t, err)
-		return common.HexToHash("0xdead"), nil
+// sentDeletions is one schedulePieceDeletions transaction the sweep sent.
+type sentDeletions struct {
+	DataSet  uint64
+	PieceIDs []uint64
+}
+
+// recordingSend stands in for the chain and records each send. Every send
+// gets its own transaction hash, as real sends do: the sweep stamps it on
+// the piece rows and inserts it into message_waits_eth.
+func recordingSend(sent *[]sentDeletions) removalChain {
+	return removalChain{
+		send: func(_ context.Context, dataSet uint64, pieceIDs []uint64) (common.Hash, error) {
+			*sent = append(*sent, sentDeletions{DataSet: dataSet, PieceIDs: slices.Clone(pieceIDs)})
+			return common.BigToHash(big.NewInt(int64(len(*sent)))), nil
+		},
+		head: testChainHead,
 	}
 }
 
@@ -165,15 +186,23 @@ func (w *removalWorld) seedParkedChain(t *testing.T, commpV2 string) int64 {
 // Idempotent.
 func (w *removalWorld) seedAddMessage(t *testing.T) {
 	t.Helper()
+	w.seedDataSet(t, 1)
+}
+
+// seedDataSet creates data set dataSet and the add message its piece rows
+// reference, with a proving period whose challenge window [1000, 1005) is
+// still ahead of testHead. Idempotent.
+func (w *removalWorld) seedDataSet(t *testing.T, dataSet int64) {
+	t.Helper()
 	_, err := w.db.Exec(t.Context(), `
 		INSERT INTO message_waits_eth (signed_tx_hash, tx_status)
 		VALUES ('0xadd', 'confirmed') ON CONFLICT DO NOTHING
 	`)
 	require.NoError(t, err)
 	_, err = w.db.Exec(t.Context(), `
-		INSERT INTO pdp_data_sets (id, create_message_hash, service)
-		VALUES (1, '0xadd', $1) ON CONFLICT DO NOTHING
-	`, types.ServiceLabel)
+		INSERT INTO pdp_data_sets (id, create_message_hash, service, prove_at_epoch, challenge_window)
+		VALUES ($1, '0xadd', $2, 1000, 5) ON CONFLICT DO NOTHING
+	`, dataSet, types.ServiceLabel)
 	require.NoError(t, err)
 }
 
@@ -181,13 +210,46 @@ func (w *removalWorld) seedAddMessage(t *testing.T) {
 // mirroring a confirmed addPieces.
 func (w *removalWorld) seedPieceRow(t *testing.T, pieceID int64, rootV1, subV1 string, offset, pieceRef int64) {
 	t.Helper()
-	w.seedAddMessage(t)
+	w.seedPieceRowIn(t, 1, pieceID, rootV1, subV1, offset, pieceRef)
+}
+
+// seedPieceRowIn is seedPieceRow for any data set.
+func (w *removalWorld) seedPieceRowIn(t *testing.T, dataSet, pieceID int64, rootV1, subV1 string, offset, pieceRef int64) {
+	t.Helper()
+	w.seedDataSet(t, dataSet)
 	_, err := w.db.Exec(t.Context(), `
 		INSERT INTO pdp_data_set_pieces
 			(data_set, piece, add_message_hash, add_message_index, piece_id,
 			 sub_piece, sub_piece_offset, sub_piece_size, pdp_pieceref)
-		VALUES (1, $1, '0xadd', 0, $2, $3, $4, 1024, $5)
-	`, rootV1, pieceID, subV1, offset, pieceRef)
+		VALUES ($1, $2, '0xadd', 0, $3, $4, $5, 1024, $6)
+	`, dataSet, rootV1, pieceID, subV1, offset, pieceRef)
+	require.NoError(t, err)
+}
+
+// seedReleasedRoot stores a blob proven on chain as the only sub-piece of
+// root pieceID in dataSet, then releases it, so the sweep finds the root
+// retirable.
+func (w *removalWorld) seedReleasedRoot(t *testing.T, dataSet, pieceID int64) multihash.Multihash {
+	t.Helper()
+	seed := fmt.Sprintf("%d-%d", dataSet, pieceID)
+	blob := mustMultihash(t, "blob-"+seed)
+	commpV2, commpV1 := testPiece(t, "piece-"+seed)
+	_, rootV1 := testPiece(t, "root-"+seed)
+	require.NoError(t, w.bs.Put(t.Context(), blob, 4, bytes.NewReader([]byte("data"))))
+	w.seedMapping(t, blob, commpV2, commpV1)
+	ref := w.seedParkedChain(t, commpV2)
+	w.seedPieceRowIn(t, dataSet, pieceID, rootV1, commpV1, 0, ref)
+	require.NoError(t, w.svc.RemovePiece(t.Context(), blob))
+	return blob
+}
+
+// confirmDeletions marks every scheduled deletion removed, as Curio does
+// once processPieceDeletions has drained them.
+func (w *removalWorld) confirmDeletions(t *testing.T) {
+	t.Helper()
+	_, err := w.db.Exec(t.Context(), `
+		UPDATE pdp_data_set_pieces SET removed = TRUE WHERE rm_message_hash IS NOT NULL
+	`)
 	require.NoError(t, err)
 }
 
@@ -247,14 +309,14 @@ func TestSweep_NeverAggregatedFinalizes(t *testing.T) {
 	require.NoError(t, w.bs.Put(t.Context(), blob, 4, bytes.NewReader([]byte("data"))))
 	require.NoError(t, w.svc.RemovePiece(t.Context(), blob))
 
-	require.NoError(t, w.svc.processPendingRemovals(t.Context(), noopRemoveRoot))
+	require.NoError(t, w.svc.processPendingRemovals(t.Context(), noopChain))
 
 	_, err := w.bs.Get(t.Context(), blob)
 	require.ErrorIs(t, err, store.ErrNotFound, "never-aggregated bytes deleted by the sweep")
 	require.Zero(t, w.count(t, "pdp_pending_piece_removals"))
 
 	// Idempotent after finalization.
-	require.NoError(t, w.svc.processPendingRemovals(t.Context(), noopRemoveRoot))
+	require.NoError(t, w.svc.processPendingRemovals(t.Context(), noopChain))
 }
 
 // TestSweep_PreCommpPipelineEntryCancelled is the accepted-then-removed
@@ -269,7 +331,7 @@ func TestSweep_PreCommpPipelineEntryCancelled(t *testing.T) {
 	w.seedPipeline(t, blob, "", "")
 	require.NoError(t, w.svc.RemovePiece(t.Context(), blob))
 
-	require.NoError(t, w.svc.processPendingRemovals(t.Context(), noopRemoveRoot))
+	require.NoError(t, w.svc.processPendingRemovals(t.Context(), noopChain))
 
 	require.Zero(t, w.count(t, "pdp_blob_pipeline"),
 		"pre-aggregation pipeline row cancelled")
@@ -295,7 +357,7 @@ func TestSweep_InFlightCommPWaits(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, w.svc.RemovePiece(ctx, blob))
 
-	require.NoError(t, w.svc.processPendingRemovals(ctx, noopRemoveRoot))
+	require.NoError(t, w.svc.processPendingRemovals(ctx, noopChain))
 	require.Equal(t, 1, w.count(t, "pdp_blob_pipeline"), "a row with a live commp task is not cancelled")
 	require.Equal(t, 1, w.count(t, "pdp_pending_piece_removals"), "removal waits")
 	_, err = w.bs.Get(ctx, blob)
@@ -309,7 +371,7 @@ func TestSweep_InFlightCommPWaits(t *testing.T) {
 	_, err = w.db.Exec(ctx, `DELETE FROM harmony_task WHERE id = 42`)
 	require.NoError(t, err)
 
-	require.NoError(t, w.svc.processPendingRemovals(ctx, noopRemoveRoot))
+	require.NoError(t, w.svc.processPendingRemovals(ctx, noopChain))
 	require.Zero(t, w.count(t, "pdp_blob_pipeline"))
 	require.Zero(t, w.count(t, "pdp_pending_piece_removals"))
 	require.Zero(t, w.count(t, "pdp_piece_mh_to_commp"), "the task's mapping is cleaned up")
@@ -338,7 +400,7 @@ func TestSweep_InFlightSettleWaits(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, w.svc.RemovePiece(ctx, blob))
 
-	require.NoError(t, w.svc.processPendingRemovals(ctx, noopRemoveRoot))
+	require.NoError(t, w.svc.processPendingRemovals(ctx, noopChain))
 	require.Equal(t, 1, w.count(t, "pdp_blob_pipeline"), "a row with a live settle task is not cancelled")
 	require.Equal(t, 1, w.count(t, "pdp_pending_piece_removals"), "removal waits")
 
@@ -348,7 +410,7 @@ func TestSweep_InFlightSettleWaits(t *testing.T) {
 	_, err = w.db.Exec(ctx, `DELETE FROM harmony_task WHERE id = 43`)
 	require.NoError(t, err)
 
-	require.NoError(t, w.svc.processPendingRemovals(ctx, noopRemoveRoot))
+	require.NoError(t, w.svc.processPendingRemovals(ctx, noopChain))
 	require.Zero(t, w.count(t, "pdp_blob_pipeline"))
 	require.Zero(t, w.count(t, "pdp_pending_piece_removals"))
 	_, err = w.bs.Get(ctx, blob)
@@ -364,7 +426,7 @@ func TestSweep_GivenUpCommPCancelled(t *testing.T) {
 	w.seedPipeline(t, blob, "", "") // commp_task_id 42, no harmony_task row
 	require.NoError(t, w.svc.RemovePiece(t.Context(), blob))
 
-	require.NoError(t, w.svc.processPendingRemovals(t.Context(), noopRemoveRoot))
+	require.NoError(t, w.svc.processPendingRemovals(t.Context(), noopChain))
 	require.Zero(t, w.count(t, "pdp_blob_pipeline"))
 	require.Zero(t, w.count(t, "pdp_pending_piece_removals"))
 	_, err := w.bs.Get(t.Context(), blob)
@@ -385,7 +447,7 @@ func TestSweep_BufferedPieceCancelled(t *testing.T) {
 	w.seedParkedChain(t, commpV2)
 	require.NoError(t, w.svc.RemovePiece(t.Context(), blob))
 
-	require.NoError(t, w.svc.processPendingRemovals(t.Context(), noopRemoveRoot))
+	require.NoError(t, w.svc.processPendingRemovals(t.Context(), noopChain))
 
 	require.Zero(t, w.count(t, "pdp_blob_pipeline"), "buffered row cancelled")
 	require.Zero(t, w.count(t, "pdp_pending_piece_removals"))
@@ -411,7 +473,7 @@ func TestSweep_FoldedAggregateWaits(t *testing.T) {
 	w.seedParkedChain(t, commpV2)
 	require.NoError(t, w.svc.RemovePiece(t.Context(), blob))
 
-	require.NoError(t, w.svc.processPendingRemovals(t.Context(), noopRemoveRoot))
+	require.NoError(t, w.svc.processPendingRemovals(t.Context(), noopChain))
 
 	_, err := w.bs.Get(t.Context(), blob)
 	require.NoError(t, err, "bytes folded into an unstaged aggregate must never be deleted")
@@ -443,7 +505,7 @@ func TestSweep_StagedUnconfirmedWaits(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, w.svc.RemovePiece(t.Context(), blob))
 
-	require.NoError(t, w.svc.processPendingRemovals(t.Context(), noopRemoveRoot))
+	require.NoError(t, w.svc.processPendingRemovals(t.Context(), noopChain))
 
 	_, err = w.bs.Get(t.Context(), blob)
 	require.NoError(t, err, "bytes retained while the add is unconfirmed")
@@ -468,7 +530,7 @@ func TestSweep_RevivedClaimCancelsRemoval(t *testing.T) {
 			Site:      testutil.RandomCID(t),
 		}))
 
-		require.NoError(t, w.svc.processPendingRemovals(t.Context(), noopRemoveRoot))
+		require.NoError(t, w.svc.processPendingRemovals(t.Context(), noopChain))
 
 		_, err := w.bs.Get(t.Context(), blob)
 		require.NoError(t, err, "revived blob's bytes retained")
@@ -487,7 +549,7 @@ func TestSweep_RevivedClaimCancelsRemoval(t *testing.T) {
 			Cause:      testutil.RandomCID(t),
 		}))
 
-		require.NoError(t, w.svc.processPendingRemovals(t.Context(), noopRemoveRoot))
+		require.NoError(t, w.svc.processPendingRemovals(t.Context(), noopChain))
 
 		_, err := w.bs.Get(t.Context(), blob)
 		require.NoError(t, err, "re-allocated blob's bytes retained")
@@ -518,11 +580,11 @@ func TestSweep_LiveSubPieceRetained(t *testing.T) {
 	// Only blobA is pending removal: the root has a live sub-piece.
 	require.NoError(t, w.svc.RemovePiece(t.Context(), blobA))
 
-	calls := 0
-	removeRoot := w.stampingRemoveRoot(t, &calls)
+	var sent []sentDeletions
+	removeRoot := recordingSend(&sent)
 	require.NoError(t, w.svc.processPendingRemovals(t.Context(), removeRoot))
 
-	require.Zero(t, calls, "root has a live sub-piece — not retired")
+	require.Empty(t, sent, "root has a live sub-piece — not retired")
 	_, err := w.bs.Get(t.Context(), blobA)
 	require.NoError(t, err, "bytes retained while the root is being proven")
 	require.Equal(t, 1, w.count(t, "pdp_pending_piece_removals"))
@@ -530,12 +592,12 @@ func TestSweep_LiveSubPieceRetained(t *testing.T) {
 	// Releasing the last sub-piece triggers exactly one on-chain retirement.
 	require.NoError(t, w.svc.RemovePiece(t.Context(), blobB))
 	require.NoError(t, w.svc.processPendingRemovals(t.Context(), removeRoot))
-	require.Equal(t, 1, calls)
+	require.Len(t, sent, 1)
 
 	// Deletion tx in flight (rm_message_hash stamped) — nothing to finalize,
 	// and the root must not be re-scheduled.
 	require.NoError(t, w.svc.processPendingRemovals(t.Context(), removeRoot))
-	require.Equal(t, 1, calls)
+	require.Len(t, sent, 1)
 	_, err = w.bs.Get(t.Context(), blobA)
 	require.NoError(t, err, "bytes retained until the deletion is confirmed")
 }
@@ -558,7 +620,7 @@ func TestSweep_FinalizesAfterRemovalConfirmed(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, w.svc.RemovePiece(t.Context(), blob))
 
-	require.NoError(t, w.svc.processPendingRemovals(t.Context(), noopRemoveRoot))
+	require.NoError(t, w.svc.processPendingRemovals(t.Context(), noopChain))
 
 	_, err = w.bs.Get(t.Context(), blob)
 	require.ErrorIs(t, err, store.ErrNotFound, "bytes released once the chain confirmed the removal")
@@ -583,17 +645,202 @@ func TestSweep_FailedRemovalRescheduled(t *testing.T) {
 	w.seedPieceRow(t, 7, rootV1, commpV1, 0, ref)
 	require.NoError(t, w.svc.RemovePiece(t.Context(), blob))
 
-	calls := 0
-	removeRoot := w.stampingRemoveRoot(t, &calls)
+	var sent []sentDeletions
+	removeRoot := recordingSend(&sent)
 	require.NoError(t, w.svc.processPendingRemovals(t.Context(), removeRoot))
-	require.Equal(t, 1, calls)
+	require.Len(t, sent, 1)
 
-	// The tx failed: NextProvingPeriod clears the stamp.
+	// The tx failed: Curio clears the stamp.
 	_, err := w.db.Exec(t.Context(), `UPDATE pdp_data_set_pieces SET rm_message_hash = NULL`)
 	require.NoError(t, err)
 
 	require.NoError(t, w.svc.processPendingRemovals(t.Context(), removeRoot))
-	require.Equal(t, 2, calls, "cleared stamp reschedules the retirement")
+	require.Len(t, sent, 2, "cleared stamp reschedules the retirement")
+}
+
+// TestSweep_BatchesRetirementsPerDataSet: the sweep schedules every
+// retirable root of a data set in one schedulePieceDeletions transaction,
+// one transaction per data set, piece IDs in ascending order.
+func TestSweep_BatchesRetirementsPerDataSet(t *testing.T) {
+	w := setupRemovalTest(t)
+	for _, pieceID := range []int64{3, 1, 2} {
+		w.seedReleasedRoot(t, 1, pieceID)
+	}
+	for _, pieceID := range []int64{5, 4} {
+		w.seedReleasedRoot(t, 2, pieceID)
+	}
+
+	var sent []sentDeletions
+	require.NoError(t, w.svc.processPendingRemovals(t.Context(), recordingSend(&sent)))
+
+	require.Equal(t, []sentDeletions{
+		{DataSet: 1, PieceIDs: []uint64{1, 2, 3}},
+		{DataSet: 2, PieceIDs: []uint64{4, 5}},
+	}, sent)
+}
+
+// TestSweep_BatchStampsEveryPiece: each piece row of a batch carries the
+// hash of the transaction that scheduled it, and the transaction is tracked
+// in message_waits_eth, so Curio can confirm or clear the whole batch.
+func TestSweep_BatchStampsEveryPiece(t *testing.T) {
+	w := setupRemovalTest(t)
+	w.seedReleasedRoot(t, 1, 1)
+	w.seedReleasedRoot(t, 1, 2)
+	w.seedReleasedRoot(t, 2, 1)
+
+	var sent []sentDeletions
+	require.NoError(t, w.svc.processPendingRemovals(t.Context(), recordingSend(&sent)))
+
+	type stamp struct {
+		DataSet int64  `db:"data_set"`
+		PieceID int64  `db:"piece_id"`
+		RmHash  string `db:"rm_message_hash"`
+		Status  string `db:"tx_status"`
+	}
+	var stamps []stamp
+	require.NoError(t, w.db.Select(t.Context(), &stamps, `
+		SELECT p.data_set, p.piece_id, p.rm_message_hash, m.tx_status
+		FROM pdp_data_set_pieces p
+		JOIN message_waits_eth m ON m.signed_tx_hash = p.rm_message_hash
+		ORDER BY p.data_set, p.piece_id
+	`))
+	firstTx := strings.ToLower(common.BigToHash(big.NewInt(1)).Hex())
+	secondTx := strings.ToLower(common.BigToHash(big.NewInt(2)).Hex())
+	require.Equal(t, []stamp{
+		{DataSet: 1, PieceID: 1, RmHash: firstTx, Status: "pending"},
+		{DataSet: 1, PieceID: 2, RmHash: firstTx, Status: "pending"},
+		{DataSet: 2, PieceID: 1, RmHash: secondTx, Status: "pending"},
+	}, stamps)
+}
+
+// TestSweep_CapsBatchSize: the sweep schedules at most
+// RemovalConfig.MaxBatchSize roots per data set; the rest wait, with their
+// bytes stored, and go out once the first batch has been drained and the
+// next proving period scheduled.
+func TestSweep_CapsBatchSize(t *testing.T) {
+	w := setupRemovalTest(t)
+	w.svc.cfg.Removal.MaxBatchSize = 2
+	for _, pieceID := range []int64{1, 2, 3} {
+		w.seedReleasedRoot(t, 1, pieceID)
+	}
+
+	var sent []sentDeletions
+	require.NoError(t, w.svc.processPendingRemovals(t.Context(), recordingSend(&sent)))
+	w.confirmDeletions(t)
+	require.NoError(t, w.svc.processPendingRemovals(t.Context(), recordingSend(&sent)))
+
+	require.Equal(t, []sentDeletions{
+		{DataSet: 1, PieceIDs: []uint64{1, 2}},
+		{DataSet: 1, PieceIDs: []uint64{3}},
+	}, sent)
+}
+
+// TestSweep_CappedRootKeepsBytes: a blob whose root did not fit in the batch
+// keeps its bytes and its pending removal.
+func TestSweep_CappedRootKeepsBytes(t *testing.T) {
+	w := setupRemovalTest(t)
+	w.svc.cfg.Removal.MaxBatchSize = 1
+	w.seedReleasedRoot(t, 1, 1)
+	leftOver := w.seedReleasedRoot(t, 1, 2)
+
+	var sent []sentDeletions
+	require.NoError(t, w.svc.processPendingRemovals(t.Context(), recordingSend(&sent)))
+
+	_, err := w.bs.Get(t.Context(), leftOver)
+	require.NoError(t, err, "bytes of a root left out of the batch are kept")
+}
+
+// TestSweep_HoldsWhileDeletionsInFlight: a data set with deletions still
+// queued on chain gets no new batch, whichever path scheduled them; other
+// data sets are not held.
+func TestSweep_HoldsWhileDeletionsInFlight(t *testing.T) {
+	w := setupRemovalTest(t)
+	// Piece 9 of data set 1 was scheduled for deletion, for example through
+	// the RemoveRoot HTTP API, and Curio has not drained it yet.
+	_, rootV1 := testPiece(t, "root-in-flight")
+	commpV2, subV1 := testPiece(t, "piece-in-flight")
+	w.seedPieceRowIn(t, 1, 9, rootV1, subV1, 0, w.seedParkedChain(t, commpV2))
+	_, err := w.db.Exec(t.Context(), `
+		INSERT INTO message_waits_eth (signed_tx_hash, tx_status) VALUES ('0xinflight', 'confirmed')
+	`)
+	require.NoError(t, err)
+	_, err = w.db.Exec(t.Context(), `
+		UPDATE pdp_data_set_pieces SET rm_message_hash = '0xinflight' WHERE piece_id = 9
+	`)
+	require.NoError(t, err)
+	w.seedReleasedRoot(t, 1, 1)
+	w.seedReleasedRoot(t, 2, 1)
+
+	var sent []sentDeletions
+	require.NoError(t, w.svc.processPendingRemovals(t.Context(), recordingSend(&sent)))
+
+	require.Equal(t, []sentDeletions{{DataSet: 2, PieceIDs: []uint64{1}}}, sent)
+}
+
+// TestSweep_ResumesAfterDrain: once Curio has drained the queued deletions
+// and scheduled the next proving period, the held data set gets its batch.
+func TestSweep_ResumesAfterDrain(t *testing.T) {
+	w := setupRemovalTest(t)
+	w.seedReleasedRoot(t, 1, 1)
+	w.seedReleasedRoot(t, 1, 2)
+	_, err := w.db.Exec(t.Context(), `
+		INSERT INTO message_waits_eth (signed_tx_hash, tx_status) VALUES ('0xinflight', 'confirmed')
+	`)
+	require.NoError(t, err)
+	_, err = w.db.Exec(t.Context(), `
+		UPDATE pdp_data_set_pieces SET rm_message_hash = '0xinflight' WHERE piece_id = 1
+	`)
+	require.NoError(t, err)
+
+	var sent []sentDeletions
+	require.NoError(t, w.svc.processPendingRemovals(t.Context(), recordingSend(&sent)))
+	require.Empty(t, sent, "held while piece 1 is queued")
+	w.confirmDeletions(t)
+	require.NoError(t, w.svc.processPendingRemovals(t.Context(), recordingSend(&sent)))
+
+	require.Equal(t, []sentDeletions{{DataSet: 1, PieceIDs: []uint64{2}}}, sent)
+}
+
+// TestSweep_HoldsUntilNextPeriodScheduled: between the close of a data
+// set's challenge window and the scheduling of its next proving period,
+// Curio drains the queue and then sends nextProvingPeriod. A batch sent in
+// that gap would block nextProvingPeriod again, so the data set is held.
+func TestSweep_HoldsUntilNextPeriodScheduled(t *testing.T) {
+	testCases := map[string]*int64{
+		"its challenge window has closed": ptrTo(int64(980)),
+		"no proving period is scheduled":  nil,
+	}
+	for desc, proveAt := range testCases {
+		t.Run(fmt.Sprintf("holds a data set when %s", desc), func(t *testing.T) {
+			w := setupRemovalTest(t)
+			w.seedReleasedRoot(t, 1, 1)
+			_, err := w.db.Exec(t.Context(), `UPDATE pdp_data_sets SET prove_at_epoch = $1`, proveAt)
+			require.NoError(t, err)
+
+			var sent []sentDeletions
+			require.NoError(t, w.svc.processPendingRemovals(t.Context(), recordingSend(&sent)))
+
+			require.Empty(t, sent)
+		})
+	}
+}
+
+func ptrTo[T any](v T) *T { return &v }
+
+func TestRemovalMaxBatchSize(t *testing.T) {
+	testCases := []struct {
+		configured uint
+		want       int
+	}{
+		{configured: 0, want: appconfig.DefaultRemovalMaxBatchSize},
+		{configured: 7, want: 7},
+	}
+	for _, tc := range testCases {
+		t.Run(fmt.Sprintf("configured %d", tc.configured), func(t *testing.T) {
+			svc := &PDPService{cfg: appconfig.PDPServiceConfig{Removal: appconfig.RemovalConfig{MaxBatchSize: tc.configured}}}
+			require.Equal(t, tc.want, svc.removalMaxBatchSize())
+		})
+	}
 }
 
 // TestSweep_OrphanedPieceRefsFinalize: piece refs without a pipeline row are
@@ -608,7 +855,7 @@ func TestSweep_OrphanedPieceRefsFinalize(t *testing.T) {
 	w.seedParkedChain(t, commpV2)
 	require.NoError(t, w.svc.RemovePiece(t.Context(), blob))
 
-	require.NoError(t, w.svc.processPendingRemovals(t.Context(), noopRemoveRoot))
+	require.NoError(t, w.svc.processPendingRemovals(t.Context(), noopChain))
 
 	_, err := w.bs.Get(t.Context(), blob)
 	require.ErrorIs(t, err, store.ErrNotFound, "orphaned refs don't block finalization")
@@ -637,7 +884,7 @@ func TestSweep_HeldRowCancelledUnhashed(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, w.svc.RemovePiece(ctx, blob))
 
-	require.NoError(t, w.svc.processPendingRemovals(ctx, noopRemoveRoot))
+	require.NoError(t, w.svc.processPendingRemovals(ctx, noopChain))
 
 	require.Zero(t, w.count(t, "pdp_blob_pipeline"), "the held row is cancelled")
 	_, err = w.bs.Get(ctx, blob)
@@ -691,7 +938,7 @@ func TestSweep_CancelledRowWithMappingCountsAsHashed(t *testing.T) {
 	w.seedMapping(t, blob, commpV2, commpV1)
 	require.NoError(t, w.svc.RemovePiece(ctx, blob))
 
-	require.NoError(t, w.svc.processPendingRemovals(ctx, noopRemoveRoot))
+	require.NoError(t, w.svc.processPendingRemovals(ctx, noopChain))
 	require.Zero(t, w.count(t, "pdp_blob_pipeline"))
 
 	var rm metricdata.ResourceMetrics
