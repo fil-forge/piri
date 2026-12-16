@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	ethereum "github.com/ethereum/go-ethereum"
 	"github.com/ethereum/go-ethereum/rpc"
 	jsonrpc "github.com/filecoin-project/go-jsonrpc"
 	"github.com/gorilla/websocket"
@@ -31,6 +32,11 @@ const (
 	outcomeTimeout     outcome = "timeout"
 	// outcomeCanceled: the caller gave up; it says nothing about the endpoint.
 	outcomeCanceled outcome = "canceled"
+	// outcomeNotFound: the endpoint answered that it has no such block,
+	// transaction or receipt. Curio polls the receipt of every pending
+	// transaction on each new head, so this counts the polls for transactions
+	// not yet mined.
+	outcomeNotFound outcome = "not_found"
 	// outcomeError: the endpoint answered with an error about the call itself,
 	// such as a reverted call or a missing actor.
 	outcomeError outcome = "error"
@@ -59,6 +65,8 @@ func classifyOutcome(err error) outcome {
 		return outcomeCanceled
 	case errors.Is(err, context.DeadlineExceeded):
 		return outcomeTimeout
+	case errors.Is(err, ethereum.NotFound):
+		return outcomeNotFound
 	}
 	if status, ok := getHTTPStatus(err); ok {
 		return classifyHTTPStatus(status)

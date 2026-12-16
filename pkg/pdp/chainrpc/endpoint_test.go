@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/ethclient"
 	"github.com/ethereum/go-ethereum/rpc"
 	jsonrpc "github.com/filecoin-project/go-jsonrpc"
@@ -29,6 +30,9 @@ type endpoint struct {
 	// JSON-RPC request with this error.
 	rpcErrCode    int
 	rpcErrMessage string
+	// nullResult, when set, answers every JSON-RPC request with a null
+	// result, as an eth endpoint does for a transaction not yet mined.
+	nullResult bool
 	// dropOnRequest, when set, closes the WebSocket when the request with
 	// this number (counting from 1) arrives, leaving earlier ones unanswered.
 	dropOnRequest int
@@ -71,6 +75,9 @@ func serveEndpoint(t *testing.T, e endpoint, scheme string) string {
 				continue
 			}
 			reply := fmt.Sprintf(`{"jsonrpc":"2.0","id":%s,"result":"0x1"}`, req.ID)
+			if e.nullResult {
+				reply = fmt.Sprintf(`{"jsonrpc":"2.0","id":%s,"result":null}`, req.ID)
+			}
 			if e.rpcErrCode != 0 {
 				reply = fmt.Sprintf(`{"jsonrpc":"2.0","id":%s,"error":{"code":%d,"message":%q}}`, req.ID, e.rpcErrCode, e.rpcErrMessage)
 			}
@@ -95,6 +102,21 @@ func callEth(t *testing.T, e endpoint, scheme string) error {
 	}
 	t.Cleanup(rc.Close)
 	_, err = ethclient.NewClient(rc).BlockNumber(ctx)
+	return err
+}
+
+// callEthReceipt makes one eth_getTransactionReceipt call through
+// go-ethereum, the way Curio's message watcher does, and returns its error.
+func callEthReceipt(t *testing.T, e endpoint) error {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
+	defer cancel()
+	rc, err := rpc.DialOptions(ctx, serveEndpoint(t, e, "ws"))
+	if err != nil {
+		return err
+	}
+	t.Cleanup(rc.Close)
+	_, err = ethclient.NewClient(rc).TransactionReceipt(ctx, common.Hash{})
 	return err
 }
 
