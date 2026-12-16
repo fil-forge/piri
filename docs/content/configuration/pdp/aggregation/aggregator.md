@@ -4,7 +4,7 @@ Piece aggregation configuration.
 
 | Key | Default | Env | Dynamic |
 |-----|---------|-----|---------|
-| `pdp.aggregation.aggregator.min_aggregate_size` | `134217728` (128 MiB) | `PIRI_PDP_AGGREGATION_AGGREGATOR_MIN_AGGREGATE_SIZE` | Yes |
+| `pdp.aggregation.aggregator.min_aggregate_size` | `8388608` (8 MiB) | `PIRI_PDP_AGGREGATION_AGGREGATOR_MIN_AGGREGATE_SIZE` | Yes |
 | `pdp.aggregation.aggregator.job_queue.workers` | `runtime.NumCPU()` | `PIRI_PDP_AGGREGATION_AGGREGATOR_JOB_QUEUE_WORKERS` | No |
 | `pdp.aggregation.aggregator.job_queue.retries` | `50` | `PIRI_PDP_AGGREGATION_AGGREGATOR_JOB_QUEUE_RETRIES` | No |
 | `pdp.aggregation.aggregator.job_queue.retry_delay` | `10s` | `PIRI_PDP_AGGREGATION_AGGREGATOR_JOB_QUEUE_RETRY_DELAY` | No |
@@ -36,6 +36,10 @@ This is a **cost-versus-latency** knob:
 |---------|--------|
 | Higher | More pieces per `addRoots` transaction, so lower gas per blob — but each blob waits longer before it becomes provable |
 | Lower | Blobs become provable sooner, at higher gas per blob |
+
+The threshold also decides how a removed blob leaves the chain.
+A blob that was submitted on its own is retired as soon as it is removed.
+A blob that shares an aggregate is retired, and its bytes freed, only once every blob in that aggregate has been removed.
 
 There is **no time-based flush**: the buffer flushes only when arriving pieces reach the threshold.
 A threshold set above what the node's traffic actually accumulates leaves sub-threshold pieces waiting indefinitely — accepted and stored, but not yet posted on-chain and therefore not provable.
@@ -86,7 +90,7 @@ $ piri client admin config set pdp.aggregation.aggregator.min_aggregate_size 268
 
 ```toml
 [pdp.aggregation.aggregator]
-min_aggregate_size = 134217728
+min_aggregate_size = 8388608
 
 [pdp.aggregation.aggregator.job_queue]
 workers = 2

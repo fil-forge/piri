@@ -118,6 +118,12 @@ variable "operator_email" {
   type        = string
 }
 
+variable "payee_address" {
+  description = "Payee wallet address passed to piri init as --payee-address. Leave empty to be paid in the wallet in wallet_hex_content. Piri records it when the node first registers; changing it later does nothing"
+  type        = string
+  default     = ""
+}
+
 variable "use_letsencrypt_staging" {
   description = "Use Let's Encrypt staging environment (for testing, no rate limits)"
   type        = bool

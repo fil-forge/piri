@@ -66,10 +66,14 @@ for example alerts.
 | <nobr>`piri_pdp_proofset_challenge_window_epochs`</nobr>     | Gauge | epoch | Length of the proof set's challenge window                   |
 | <nobr>`piri_pdp_proofset_proving_period_epochs`</nobr>       | Gauge | epoch | Length of the proof set's proving period                     |
 | <nobr>`piri_pdp_proofsets_unrecoverable`</nobr>              | Gauge | count | Number of proof sets Curio has stopped proving after an unrecoverable failure |
+| <nobr>`piri_pdp_proofsets_deferred`</nobr>                   | Gauge | count | Number of proof sets whose proving Curio has deferred, for about a day, after a failed `nextProvingPeriod` or init message |
+| <nobr>`piri_pdp_worker_balance_fil`</nobr>                   | Gauge | FIL   | Balance of the worker, the key that pays the gas of every PDP message |
 | <nobr>`piri_pdp_proofset_last_proven_epoch`</nobr> | Gauge | epoch | Epoch PDPVerifier last accepted a proof for the proof set, read from the chain on each collection |
 | <nobr>`piri_pdp_proofset_deletion_drain_queued_timestamp_seconds`</nobr> | Gauge | s | Unix time the proof set was queued to drain its scheduled piece removals; absent when none is queued. PDPVerifier 3.5.0 rejects `nextProvingPeriod` until the drain finishes |
 | <nobr>`piri_pdp_proofset_untracked_add_pieces_confirmed_epoch`</nobr> | Gauge | epoch | Epoch the proof set's oldest successful `addPieces` transaction whose pieces Curio has not recorded was confirmed at; absent when there is none. A set waiting on it never starts proving |
 | <nobr>`piri_pdp_proof_cache_pending_oldest_seconds`</nobr> | Gauge | s | How long ago the oldest parked piece above 32 MiB padded that still has no proof cache layer, which Curio needs to prove it, was parked; 0 when none waits |
+| <nobr>`piri_pdp_pending_piece_removals`</nobr> | Gauge | {blob} | Released blobs whose removal has not finished; their bytes stay stored until it does |
+| <nobr>`piri_pdp_pending_piece_removals_oldest_seconds`</nobr> | Gauge | s | How long ago the oldest blob still waiting for its removal was released; 0 when none waits |
 | <nobr>`piri_pdp_task_last_success_timestamp_seconds`</nobr>  | Gauge | s     | Unix time a PDP task last finished a run on the node without a retryable error; for `PDPv0_Prove` this is not "last proof landed" |
 
 **Labels:**
@@ -78,6 +82,7 @@ for example alerts.
 |-------|-------------|
 | `proof_set` | Proof set ID (the `piri_pdp_proofset_*` metrics; unrecoverable proof sets are only counted in `piri_pdp_proofsets_unrecoverable`) |
 | `task_name` | `PDPv0_Prove`, `PDPv0_ProvPeriod`, `PDPv0_InitPP` or `PDPv0_ProcDel` (`piri_pdp_task_last_success_timestamp_seconds`) |
+| `address` | The worker's address (`piri_pdp_worker_balance_fil`) |
 
 ### Chain RPC Metrics
 
@@ -106,7 +111,7 @@ for example alerts.
 |-------|-------------|
 | `client` | `lotus` or `eth`, or `endpoint` for the handshake probe (`piri_chain_rpc_calls` only) |
 | `method` | The Go method called, such as `ChainHead`, `ChainNotify`, `BlockNumber` or `SendTransaction`, or `Handshake` for the handshake probe |
-| `outcome` | `ok`; `unauthorized` (HTTP 401 or 403: the endpoint refused the key); `rate_limited` (HTTP 429, JSON-RPC error -32005, or an error that names a rate limit); `unavailable` (no answer, a failed or dropped connection, or HTTP 5xx); `timeout`; `canceled` (the caller gave up, which says nothing about the endpoint); `error` (the endpoint answered with an error about the call itself, such as a reverted call) |
+| `outcome` | `ok`; `unauthorized` (HTTP 401 or 403: the endpoint refused the key); `rate_limited` (HTTP 429, JSON-RPC error -32005, or an error that names a rate limit); `unavailable` (no answer, a failed or dropped connection, or HTTP 5xx); `timeout`; `canceled` (the caller gave up, which says nothing about the endpoint); `not_found` (the endpoint has no such block, transaction or receipt; mostly receipt polls for transactions not yet mined, so the count rises with the number of pending transactions); `error` (the endpoint answered with an error about the call itself, such as a reverted call) |
 
 A refused reconnect of the Lotus WebSocket shows as `unavailable`, not by its
 HTTP status: the Lotus client does not report it. The eth client dials again on

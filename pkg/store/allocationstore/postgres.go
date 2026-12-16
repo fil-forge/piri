@@ -108,12 +108,12 @@ func (s *PostgresStore) Claim(ctx context.Context, alloc allocation.Allocation) 
 	return claimed, nil
 }
 
-func (s *PostgresStore) MakeCurrent(ctx context.Context, digest multihash.Multihash, space did.DID, link cid.Cid) error {
+func (s *PostgresStore) MakeCurrent(ctx context.Context, digest multihash.Multihash, space did.DID, link cid.Cid, cause cid.Cid) error {
 	err := harmonytx.Run(ctx, s.db, func(ctx context.Context, tx *harmonydb.Tx) error {
 		_, err := tx.Exec(`
-			UPDATE ucan_allocations SET allocation = $3
+			UPDATE ucan_allocations SET allocation = $3, cause = COALESCE($4, cause)
 			WHERE digest = $1 AND space = $2 AND allocation IS DISTINCT FROM $3`,
-			[]byte(digest), space.String(), link.String())
+			[]byte(digest), space.String(), link.String(), nullableCID(cause))
 		return err
 	})
 	if err != nil {

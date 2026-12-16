@@ -2,6 +2,7 @@ package config
 
 import (
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"math/big"
 	"math/bits"
@@ -27,7 +28,50 @@ type ContractAddresses struct {
 	Service          string `mapstructure:"service" validate:"required" flag:"service-address" toml:"service,omitempty"`
 	ServiceView      string `mapstructure:"service_view" validate:"required" flag:"service-view-address" toml:"service_view,omitempty"`
 	Payments         string `mapstructure:"payments" flag:"payments-address" toml:"payments,omitempty"`
-	USDFCToken       string `mapstructure:"usdfc_token" flag:"usdfc-token-address" toml:"usdfc_token,omitempty"`
+	// PaymentToken is the ERC-20 token this node is paid in. Curio settles the
+	// Filecoin Pay rails in this token, and registration advertises it.
+	PaymentToken string `mapstructure:"payment_token" flag:"payment-token-address" toml:"payment_token,omitempty"`
+	// DeprecatedUSDFCToken is the name payment_token had before it was
+	// renamed. Configs written by older inits still set it; ResolvePaymentToken
+	// folds it into PaymentToken.
+	DeprecatedUSDFCToken string `mapstructure:"usdfc_token" toml:"usdfc_token,omitempty"`
+}
+
+// ResolvePaymentToken returns the payment token address from
+// pdp.contracts.payment_token and its deprecated alias
+// pdp.contracts.usdfc_token. It logs a warning when the alias is set, and
+// fails when both keys are set to different addresses.
+func (c ContractAddresses) ResolvePaymentToken() (string, error) {
+	return ResolvePaymentToken(c.PaymentToken, c.DeprecatedUSDFCToken)
+}
+
+// ResolvePaymentToken is ContractAddresses.ResolvePaymentToken for callers that
+// read the two keys some other way, such as init's base config.
+func ResolvePaymentToken(paymentToken, deprecatedUSDFCToken string) (string, error) {
+	if deprecatedUSDFCToken == "" {
+		return paymentToken, nil
+	}
+	if paymentToken != "" && !sameAddress(paymentToken, deprecatedUSDFCToken) {
+		return "", fmt.Errorf(
+			"pdp.contracts.payment_token (%s) and its deprecated alias pdp.contracts.usdfc_token (%s) name different tokens; remove usdfc_token",
+			paymentToken, deprecatedUSDFCToken)
+	}
+	log.Warnw("pdp.contracts.usdfc_token is deprecated; rename it to pdp.contracts.payment_token",
+		"usdfc_token", deprecatedUSDFCToken)
+	if paymentToken != "" {
+		return paymentToken, nil
+	}
+	return deprecatedUSDFCToken, nil
+}
+
+// sameAddress reports whether a and b spell the same address, ignoring case.
+// Strings that are not addresses compare as written, so the invalid value
+// reaches the address check that reports it.
+func sameAddress(a, b string) bool {
+	if common.IsHexAddress(a) && common.IsHexAddress(b) {
+		return common.HexToAddress(a) == common.HexToAddress(b)
+	}
+	return a == b
 }
 
 type PDPServiceConfig struct {
@@ -38,9 +82,28 @@ type PDPServiceConfig struct {
 	Contracts      ContractAddresses    `mapstructure:"contracts" validate:"required" toml:"contracts,omitempty"`
 	ChainID        string               `mapstructure:"chain_id" validate:"required" flag:"chain-id" toml:"chain_id,omitempty"`
 	PayerAddress   string               `mapstructure:"payer_address" validate:"required" flag:"payer-address" toml:"payer_address,omitempty"`
+	PayeeAddress   string               `mapstructure:"payee_address" flag:"payee-address" toml:"payee_address,omitempty"`
+	StorageTermsID string               `mapstructure:"storage_terms_id" flag:"storage-terms-id" toml:"storage_terms_id,omitempty"`
 	Piece          PieceConfig          `mapstructure:"piece" toml:"piece,omitempty"`
 	Aggregation    AggregationConfig    `mapstructure:"aggregation" toml:"aggregation,omitempty"`
 	Gas            GasConfig            `mapstructure:"gas" toml:"gas,omitempty"`
+	Removal        RemovalConfig        `mapstructure:"removal" toml:"removal,omitempty"`
+}
+
+// RemovalConfig bounds how the removal sweep schedules on-chain piece
+// deletions.
+type RemovalConfig struct {
+	// MaxBatchSize is the most pieces the sweep schedules for deletion in one
+	// schedulePieceDeletions transaction. Zero means the default.
+	MaxBatchSize uint `mapstructure:"max_batch_size" toml:"max_batch_size,omitempty"`
+}
+
+func (r RemovalConfig) ToAppConfig() app.RemovalConfig {
+	maxBatch := r.MaxBatchSize
+	if maxBatch == 0 {
+		maxBatch = app.DefaultRemovalMaxBatchSize
+	}
+	return app.RemovalConfig{MaxBatchSize: maxBatch}
 }
 
 // PieceConfig bounds the size of a single piece this node will accept.
@@ -109,8 +172,12 @@ func (c PDPServiceConfig) ToAppConfig() (app.PDPServiceConfig, error) {
 		return app.PDPServiceConfig{}, fmt.Errorf("invalid payments address: %s", c.Contracts.Payments)
 	}
 
-	if c.Contracts.USDFCToken != "" && !common.IsHexAddress(c.Contracts.USDFCToken) {
-		return app.PDPServiceConfig{}, fmt.Errorf("invalid USDFC token address: %s", c.Contracts.USDFCToken)
+	paymentToken, err := c.Contracts.ResolvePaymentToken()
+	if err != nil {
+		return app.PDPServiceConfig{}, err
+	}
+	if paymentToken != "" && !common.IsHexAddress(paymentToken) {
+		return app.PDPServiceConfig{}, fmt.Errorf("invalid payment token address: %s", paymentToken)
 	}
 
 	chainID := new(big.Int)
@@ -121,6 +188,23 @@ func (c PDPServiceConfig) ToAppConfig() (app.PDPServiceConfig, error) {
 
 	if !common.IsHexAddress(c.PayerAddress) {
 		return app.PDPServiceConfig{}, fmt.Errorf("invalid payer address: %s", c.PayerAddress)
+	}
+
+	payee := common.HexToAddress(c.OwnerAddress)
+	if c.PayeeAddress != "" {
+		payee, err = ParsePayeeAddress(c.PayeeAddress)
+		if err != nil {
+			return app.PDPServiceConfig{}, fmt.Errorf("invalid pdp.payee_address: %w", err)
+		}
+	}
+
+	var storageTermsID *common.Hash
+	if c.StorageTermsID != "" {
+		id, err := ParseStorageTermsID(c.StorageTermsID)
+		if err != nil {
+			return app.PDPServiceConfig{}, fmt.Errorf("invalid pdp.storage_terms_id: %w", err)
+		}
+		storageTermsID = &id
 	}
 
 	pieceCfg, err := c.Piece.ToAppConfig()
@@ -144,14 +228,38 @@ func (c PDPServiceConfig) ToAppConfig() (app.PDPServiceConfig, error) {
 			Service:          common.HexToAddress(c.Contracts.Service),
 			ServiceView:      common.HexToAddress(c.Contracts.ServiceView),
 			Payments:         common.HexToAddress(c.Contracts.Payments),
-			USDFCToken:       common.HexToAddress(c.Contracts.USDFCToken),
+			PaymentToken:     common.HexToAddress(paymentToken),
 		},
-		ChainID:      chainID,
-		PayerAddress: common.HexToAddress(c.PayerAddress),
-		Piece:        pieceCfg,
-		Aggregation:  aggregationCfg,
-		Gas:          c.Gas.ToAppConfig(),
+		ChainID:        chainID,
+		PayerAddress:   common.HexToAddress(c.PayerAddress),
+		PayeeAddress:   payee,
+		StorageTermsID: storageTermsID,
+		Piece:          pieceCfg,
+		Aggregation:    aggregationCfg,
+		Gas:            c.Gas.ToAppConfig(),
+		Removal:        c.Removal.ToAppConfig(),
 	}, nil
+}
+
+// ParseStorageTermsID parses an FWSS storage terms ID: 0x followed by exactly
+// 64 hex digits. Leading zero digits are part of the ID, so a shorter value is
+// refused instead of padded, and the all-zero ID is accepted as record zero.
+func ParseStorageTermsID(s string) (common.Hash, error) {
+	digits, ok := strings.CutPrefix(s, "0x")
+	if !ok {
+		digits, ok = strings.CutPrefix(s, "0X")
+	}
+	if !ok {
+		return common.Hash{}, fmt.Errorf("%q does not start with 0x", s)
+	}
+	if len(digits) != 2*common.HashLength {
+		return common.Hash{}, fmt.Errorf("%q has %d hex digits, want %d", s, len(digits), 2*common.HashLength)
+	}
+	b, err := hex.DecodeString(digits)
+	if err != nil {
+		return common.Hash{}, fmt.Errorf("%q is not hex: %w", s, err)
+	}
+	return common.BytesToHash(b), nil
 }
 
 // SigningServiceConfig configures the signing service for PDP operations
@@ -417,3 +525,27 @@ func DefaultAggregationConfig() AggregationConfig {
 
 // ptr returns a pointer to v, for optional config fields.
 func ptr[T any](v T) *T { return &v }
+
+// ParsePayeeAddress parses a payee address strictly. The registry payee
+// cannot be changed through piri once a node registers, so a typo would send
+// payments to an address nobody controls: the address must carry the 0x
+// prefix, a mixed-case address must have a valid EIP-55 checksum, and the zero
+// address (which the registry reverts on) is refused.
+func ParsePayeeAddress(s string) (common.Address, error) {
+	if !strings.HasPrefix(s, "0x") && !strings.HasPrefix(s, "0X") {
+		return common.Address{}, fmt.Errorf("%q is not a 0x address", s)
+	}
+	mixed, err := common.NewMixedcaseAddressFromString(s)
+	if err != nil {
+		return common.Address{}, fmt.Errorf("%q is not a 0x address", s)
+	}
+	digits := s[2:]
+	if digits != strings.ToLower(digits) && digits != strings.ToUpper(digits) && !mixed.ValidChecksum() {
+		return common.Address{}, fmt.Errorf("%q has an invalid EIP-55 checksum", s)
+	}
+	addr := mixed.Address()
+	if addr == (common.Address{}) {
+		return common.Address{}, errors.New("the zero address cannot receive payments")
+	}
+	return addr, nil
+}

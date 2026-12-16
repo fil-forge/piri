@@ -71,6 +71,9 @@ func init() {
 	// above are.
 	cobra.CheckErr(viper.BindEnv("telemetry.environment", "PIRI_TELEMETRY_ENVIRONMENT"))
 	cobra.CheckErr(viper.BindEnv("server.pprof_address", "PIRI_SERVER_PPROF_ADDRESS"))
+	cobra.CheckErr(viper.BindEnv("pdp.contracts.payment_token", "PIRI_PDP_CONTRACTS_PAYMENT_TOKEN"))
+	// Deprecated alias of pdp.contracts.payment_token.
+	cobra.CheckErr(viper.BindEnv("pdp.contracts.usdfc_token", "PIRI_PDP_CONTRACTS_USDFC_TOKEN"))
 
 	FullCmd.Flags().String(
 		"network",
@@ -207,6 +210,13 @@ func init() {
 	cobra.CheckErr(viper.BindPFlag("pdp.owner_address", FullCmd.Flags().Lookup("owner-address")))
 
 	FullCmd.Flags().String(
+		"payee-address",
+		"",
+		"The ethereum address that receives this node's storage payments (default: the owner address). Applies only when the node first registers",
+	)
+	cobra.CheckErr(viper.BindPFlag("pdp.payee_address", FullCmd.Flags().Lookup("payee-address")))
+
+	FullCmd.Flags().String(
 		"verifier-address",
 		"",
 		"[Advanced] PDP Verifier contract address. Only change if you know what you're doing. Use --network flag to set proper defaults.",
@@ -253,6 +263,14 @@ func init() {
 	)
 	cobra.CheckErr(FullCmd.Flags().MarkHidden("payer-address"))
 	cobra.CheckErr(viper.BindPFlag("pdp.payer_address", FullCmd.Flags().Lookup("payer-address")))
+
+	FullCmd.Flags().String(
+		"storage-terms-id",
+		"",
+		"[Advanced] FWSS storage terms ID (0x and 64 hex digits) that new proof sets are created under. Unset creates them under the legacy USDFC terms",
+	)
+	cobra.CheckErr(FullCmd.Flags().MarkHidden("storage-terms-id"))
+	cobra.CheckErr(viper.BindPFlag("pdp.storage_terms_id", FullCmd.Flags().Lookup("storage-terms-id")))
 
 	FullCmd.Flags().String(
 		"contract-address",
@@ -330,7 +348,13 @@ func loadPresets() error {
 	viper.SetDefault("pdp.contracts.service", preset.SmartContracts.Service.String())
 	viper.SetDefault("pdp.contracts.service_view", preset.SmartContracts.ServiceView.String())
 	viper.SetDefault("pdp.contracts.payments", preset.SmartContracts.Payments.String())
-	viper.SetDefault("pdp.contracts.usdfc_token", preset.SmartContracts.USDFCToken.String())
+	// A node that still sets the deprecated usdfc_token gets no preset
+	// payment_token, so the two keys cannot disagree only because one of them
+	// holds the preset. usdfc_token has no default, so IsSet means the
+	// operator set it.
+	if !viper.IsSet("pdp.contracts.usdfc_token") {
+		viper.SetDefault("pdp.contracts.payment_token", preset.SmartContracts.PaymentToken.String())
+	}
 	viper.SetDefault("pdp.chain_id", preset.SmartContracts.ChainID.String())
 	viper.SetDefault("pdp.payer_address", preset.SmartContracts.PayerAddress.String())
 

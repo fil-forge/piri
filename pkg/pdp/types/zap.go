@@ -10,6 +10,7 @@ func (p ProofSetStatus) MarshalLogObject(enc zapcore.ObjectEncoder) error {
 	enc.AddString("tx_hash", p.TxHash.Hex())
 	enc.AddString("tx_status", p.TxStatus)
 	enc.AddBool("created", p.Created)
+	enc.AddBool("failed", p.Failed)
 	enc.AddUint64("id", p.ID)
 	return nil
 }

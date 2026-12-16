@@ -51,7 +51,7 @@ jobs:
     steps:
       - name: Get ref from Releaser
         id: releaser
-        uses: ipdxco/unified-github-workflows/.github/actions/inspect-releaser@d9b156f4be9fae6843707f5e5cda2fb079f821ac # v1.0
+        uses: ipdxco/unified-github-workflows/.github/actions/inspect-releaser@dff72e41b8c99c41dc5872fa498555ccfd56f405 # v1.0
         with:
           artifacts-url: ${{ github.event.workflow_run.artifacts_url }}
 

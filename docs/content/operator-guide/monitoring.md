@@ -27,7 +27,7 @@ piri client pdp proofset state
 Watch for:
 
 - **Challenge issued but not proven**: Your node should generate proofs promptly
-- **Fault state**: Indicates a missed challenge window—investigate why
+- **Fault state**: The scheduled challenge window has closed and the next proving period is not scheduled yet. It does not tell whether the last proof landed; investigate why the period has not advanced
 - **Epochs until next challenge**: Shows how much time before the next proof is due
 
 ### Job Queue Health
@@ -91,10 +91,14 @@ Piri emits OpenTelemetry metrics and traces for detailed observability.
 | `piri_chain_rpc_calls` | Calls to the chain RPC endpoint by outcome: `unauthorized` and `rate_limited` name the endpoint's refusals |
 | `piri_pdp_proofset_next_challenge_epoch` | The challenge epoch Curio scheduled for each proof set |
 | `piri_pdp_proofsets_unrecoverable` | Proof sets Curio has stopped proving |
+| `piri_pdp_proofsets_deferred` | Proof sets whose proving Curio has put off for about a day after a failed message |
+| `piri_pdp_worker_balance_fil` | FIL left to pay the gas of the node's proving messages |
 | `piri_pdp_proofset_last_proven_epoch` | When PDPVerifier last accepted a proof for each proof set |
 | `piri_pdp_proofset_deletion_drain_queued_timestamp_seconds` | When each proof set was queued to drain scheduled piece removals, which must finish before its next proving period |
 | `piri_pdp_proofset_untracked_add_pieces_confirmed_epoch` | When each proof set's oldest piece addition that Curio has not recorded was confirmed on chain |
 | `piri_pdp_proof_cache_pending_oldest_seconds` | How long the oldest piece still waiting for the proof cache layer it needs to be proven has waited |
+| `piri_pdp_pending_piece_removals` | Released blobs whose bytes Piri still stores while their removal finishes |
+| `piri_pdp_pending_piece_removals_oldest_seconds` | How long the oldest of them has waited |
 | `piri_pdp_task_last_success_timestamp_seconds` | When each PDP task last finished a run without a retryable error |
 | `piri_pdp_db_pool_acquires_waited` | PDP database acquires that waited for a free connection (rising share means the pool is too small) |
 | `piri_pdp_db_pool_acquire_wait_seconds` | Time those acquires spent waiting |
@@ -133,10 +137,14 @@ one that confirms a proof landed.
 | `piri_pdp_proofset_challenge_window_epochs` | epochs | `proof_set` | Length of the proof set's challenge window |
 | `piri_pdp_proofset_proving_period_epochs` | epochs | `proof_set` | Length of the proof set's proving period |
 | `piri_pdp_proofsets_unrecoverable` | count | | Number of the node's proof sets Curio has stopped proving after an unrecoverable failure |
+| `piri_pdp_proofsets_deferred` | count | | Number of the node's proof sets whose proving Curio has deferred after a failed `nextProvingPeriod` or init message (`pdp_data_sets.proving_retry_epoch` set). Curio retries about a day later and clears it when a proving period is scheduled, so a deferred set misses the proving periods in between. A message sent from a key the registry no longer names as worker fails this way |
+| `piri_pdp_worker_balance_fil` | FIL | `address` | Balance of the worker, the eth_keys pdp key that pays the gas of every PDP message. After a worker rotation this is the new key, not the payee. Absent when the read fails |
 | `piri_pdp_proofset_last_proven_epoch` | epoch | `proof_set` | The epoch at which PDPVerifier last accepted a proof for the proof set (`getDataSetLastProvenEpoch`), read from the chain on each collection, so it is what landed rather than what Curio sent. It advances once per proving period while proving works. Before a set's first proof it holds the epoch the set was created, so judge it only for sets with a scheduled challenge. Absent when the chain read fails |
 | `piri_pdp_proofset_deletion_drain_queued_timestamp_seconds` | unix seconds | `proof_set` | When the proof set was queued to drain its scheduled piece removals with `processPieceDeletions` (`pdpv0_deletion_drain.created_at`). PDPVerifier 3.5.0 rejects `nextProvingPeriod` while removals are queued, so a drain still queued after a proving period means proving is blocked on it. Absent when no drain is queued |
 | `piri_pdp_proofset_untracked_add_pieces_confirmed_epoch` | epoch | `proof_set` | The epoch at which the proof set's oldest `addPieces` transaction that succeeded on chain, but whose pieces Curio has not recorded from its receipt, was confirmed (`pdp_data_set_piece_adds` with `add_message_ok` true and `pieces_added` false). Curio records an add on the next chain head, so a value more than a few epochs behind the head means it cannot read the receipt, for example after a contract upgrade adds an event its parser does not know. A new proof set is not scheduled for proving until its first add is recorded, so none of the schedule-based alerts see this. Absent when there is none |
 | `piri_pdp_proof_cache_pending_oldest_seconds` | seconds | | How long ago the oldest parked piece above 32 MiB padded that still has no proof cache layer was parked, whether or not a `PDPv0_SaveCache` task has claimed it. Curio proves a sub-piece of that size only from its layer, so a piece in a proof set without one fails every proof. A layer is normally built within minutes of parking; 0 when none waits. The age counts from parking, not from when the piece was queued, so when Curio queues an older piece to rebuild a layer that failed validation, the gauge jumps to that piece's age until the rebuild finishes |
+| `piri_pdp_pending_piece_removals` | count | | Released blobs still in `pdp_pending_piece_removals`. A blob waits there while the pipeline still uses it and, when it is proven on chain, until its root is removed from the proof set. A root is removed only once every blob aggregated into it has been released, so a blob that shares its root with live blobs stays here until they are released too, and the count does not return to 0 on a node that aggregates. Watch it for a sudden rise after a bulk release, which clears once the sweep has scheduled the roots and Curio has drained them (see [removal](../configuration/pdp/removal.md)) |
+| `piri_pdp_pending_piece_removals_oldest_seconds` | seconds | | How long ago the oldest blob still in `pdp_pending_piece_removals` was released; 0 when none waits. A blob waiting on live blobs in its root keeps this growing, so it is no basis for an alert on a node that aggregates |
 | `piri_pdp_task_last_success_timestamp_seconds` | unix seconds | `task_name` | When a run of `PDPv0_Prove`, `PDPv0_ProvPeriod`, `PDPv0_InitPP` or `PDPv0_ProcDel` last finished on this node without a retryable error. For `PDPv0_Prove` that includes runs that woke too late, found proving disabled, or had their proof rejected: it shows the task is running, not that proofs are landing |
 
 The names above are what Prometheus sees when the OTLP metrics pass through a
@@ -205,6 +213,16 @@ time() - max by (node) (piri_chain_head_timestamp_seconds{job="forge/piri"}) > 3
 # to alert only when a new one appears, use
 # `increase(piri_pdp_proofsets_unrecoverable{job="forge/piri"}[1h]) > 0`.
 piri_pdp_proofsets_unrecoverable{job="forge/piri"} > 0
+
+# Proving deferred: Curio has put off proving a proof set for about a day after
+# a failed nextProvingPeriod or init message. Check the logs for the failed
+# message, and check that the worker is the registry's worker and can pay gas.
+piri_pdp_proofsets_deferred{job="forge/piri"} > 0
+
+# Worker running out of gas: the worker pays for every proving message, and a
+# worker that cannot pay misses proving deadlines. Pick a threshold that covers
+# several days of your node's proving.
+piri_pdp_worker_balance_fil{job="forge/piri"} < 1
 
 # Proving is failing: a proof set with a scheduled challenge has not had a
 # proof accepted on chain for longer than a proving period plus its challenge
@@ -338,13 +356,25 @@ root on chain. A full batch of
 [`pdp.aggregation.manager.batch_size`](../configuration/pdp/aggregation/manager.md#batch_size)
 roots is sent at once and a partial one on the next
 [`poll_interval`](../configuration/pdp/aggregation/manager.md#poll_interval).
-The task then waits for the transaction to confirm, eight epochs (4 minutes),
-before it deletes the batch's rows. So
-`piri_pdp_aggregated_blobs_oldest_seconds` stays under about 5 minutes and
+The task then waits for the transaction to confirm before it deletes the
+batch's rows. Confirmation takes about a minute: the transaction lands in the
+next block and is confirmed one block later, and Piri checks for it every 5
+seconds. An attempt times out after eight epochs (4 minutes), and the task
+then retries.
+
+At most three `PDPAddRoots` tasks run at once, and each holds its slot until
+its transaction confirms, so one Piri adds about three batches a minute: 30
+roots a minute at the default `batch_size` of 10. Throughput scales with
+`batch_size`.
+
+On a healthy node `piri_pdp_aggregated_blobs_oldest_seconds` stays under a
+`poll_interval` plus about a minute, 90 seconds at the defaults, and
 `piri_pdp_aggregated_blobs` rises and falls with each batch. An age that keeps
 growing means AddRoots has stopped: check the `PDPAddRoots` task's logs and
-Piri's chain RPC. If roots are still landing but the age climbs, aggregates are
-folded faster than AddRoots sends them; raise `batch_size`.
+Piri's chain RPC. If roots are still landing but the age climbs, aggregates are folded faster than three batches a minute; raise
+`batch_size` (1 to 500). It is dynamic, so set it at runtime with
+`piri client admin config set pdp.aggregation.manager.batch_size 50 --persist`,
+or at startup with `PIRI_PDP_AGGREGATION_MANAGER_BATCH_SIZE`.
 
 | Metric | Unit | Labels | What It Tells You |
 |--------|------|--------|-------------------|
@@ -364,8 +394,9 @@ max by (node) (piri_pdp_commp_due_blobs_oldest_seconds{job="forge/piri"}) > 600
 
 # AddRoots stalled or falling behind: a blob was aggregated 10 minutes ago and
 # its root is still not added on chain. A healthy batch is sent within a poll
-# interval and confirmed within 4 minutes, so the age stays under about 5
-# minutes; twice that is AddRoots failing or too slow for the fold rate.
+# interval and confirmed in about a minute; an attempt times out after 4
+# minutes and retries. 10 minutes is AddRoots failing or too slow for the
+# fold rate.
 max by (node) (piri_pdp_aggregated_blobs_oldest_seconds{job="forge/piri"}) > 600
 ```
 
@@ -459,6 +490,8 @@ Recommended alerts:
 | Chain RPC WebSocket dropped more than 5 times in an hour (`piri_chain_rpc_subscriptions_closed`) | Warning | Check the endpoint's status and whether every node is affected |
 | Proving period not advanced (`piri_pdp_proofset_next_challenge_epoch`) | Critical | Check the chain head and that PDP tasks are running |
 | Proof set unrecoverable (`piri_pdp_proofsets_unrecoverable`) | Warning | Check logs for why Curio gave up on the proof set |
+| Proof set proving deferred (`piri_pdp_proofsets_deferred`) | Critical | Check logs for the failed message, and that the worker is the registry worker and holds FIL |
+| Worker balance low (`piri_pdp_worker_balance_fil`) | Warning | Fund the worker address |
 | Proof set not proven on chain for over a proving period (`piri_pdp_proofset_last_proven_epoch`) | Critical | Check logs for the `PDPv0_Prove` and `PDPv0_ProvPeriod` tasks, and the proof set with `piri client pdp proofset state` |
 | Deletion drain queued for over a proving period (`piri_pdp_proofset_deletion_drain_queued_timestamp_seconds`) | Critical | Check logs for the `PDPv0_ProcDel` task and its `processPieceDeletions` transactions |
 | Untracked add pieces for over 20 epochs (`piri_pdp_proofset_untracked_add_pieces_confirmed_epoch`) | Warning | Check logs for warnings about extracting pieces from the `addPieces` receipt |

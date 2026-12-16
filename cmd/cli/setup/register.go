@@ -82,6 +82,16 @@ func addInitFlags(cmd *cobra.Command) {
 	cmd.Flags().String("lotus-endpoint", "", "API endpoint of the Lotus node Piri will use to interact with the blockchain")
 	cmd.Flags().String("operator-email", "", "Email address of the piri operator (your email address for contact with the Forge team)")
 	cmd.Flags().String("public-url", "", "URL Piri will advertise to the Forge network")
+	cmd.Flags().String(
+		"payee-address",
+		"",
+		"Address that receives this node's storage payments (default: the wallet's address). Applies only when the node first registers",
+	)
+	cmd.Flags().Bool(
+		"require-existing-proof-set",
+		false,
+		"Fail unless the database already holds this node's proof set, instead of creating one and paying the creation fee",
+	)
 
 	cobra.CheckErr(cmd.MarkFlagRequired("data-dir"))
 	cobra.CheckErr(cmd.MarkFlagRequired("temp-dir"))
@@ -156,6 +166,12 @@ type initFlags struct {
 	operatorEmail         string
 	delegatorURL          string
 	plcDirectory          string
+	// payeeAddress receives the node's payments; empty means the wallet's
+	// address. Only used when the node first registers.
+	payeeAddress string
+	// requireExistingProofSet makes init fail unless the database already
+	// holds exactly one confirmed proof set.
+	requireExistingProofSet bool
 	// baseConfig holds values from --base-config or network presets
 	baseConfig *baseConfigValues
 	// storage holds storage backend configuration (S3/Postgres)
@@ -180,9 +196,13 @@ type baseConfigValues struct {
 	serviceAddress          string
 	serviceViewAddress      string
 	paymentsAddress         string
-	usdfcAddress            string
+	paymentTokenAddress     string
 	chainID                 string
 	payerAddress            string
+	payeeAddress            string
+	// storageTermsID is the FWSS storage terms ID the proof set is created
+	// under; empty means the legacy terms. Only a base config sets it.
+	storageTermsID          string
 	indexingServiceDID      string
 	indexingServiceURL      string
 	egressTrackerServiceDID string
@@ -222,10 +242,14 @@ type basePDPConfig struct {
 		Service          string `toml:"service"`
 		ServiceView      string `toml:"service_view"`
 		Payments         string `toml:"payments"`
-		USDFCToken       string `toml:"usdfc_token"`
+		PaymentToken     string `toml:"payment_token"`
+		// Deprecated alias of payment_token.
+		USDFCToken string `toml:"usdfc_token"`
 	} `toml:"contracts"`
-	ChainID      string `toml:"chain_id"`
-	PayerAddress string `toml:"payer_address"`
+	ChainID        string `toml:"chain_id"`
+	PayerAddress   string `toml:"payer_address"`
+	PayeeAddress   string `toml:"payee_address"`
+	StorageTermsID string `toml:"storage_terms_id"`
 }
 
 type baseUCANConfig struct {
@@ -269,6 +293,19 @@ func loadBaseConfig(path string) (*baseConfigValues, error) {
 		return nil, fmt.Errorf("validating base config telemetry: %w", err)
 	}
 
+	// Init creates the proof set under this ID, so a malformed one has to fail
+	// before anything happens on chain.
+	if cfg.PDP.StorageTermsID != "" {
+		if _, err := config.ParseStorageTermsID(cfg.PDP.StorageTermsID); err != nil {
+			return nil, fmt.Errorf("invalid pdp.storage_terms_id in base config: %w", err)
+		}
+	}
+
+	paymentToken, err := config.ResolvePaymentToken(cfg.PDP.Contracts.PaymentToken, cfg.PDP.Contracts.USDFCToken)
+	if err != nil {
+		return nil, fmt.Errorf("invalid base config: %w", err)
+	}
+
 	uploadServiceDID := did.Undef
 	if cfg.UCAN.Services.Upload.DID != "" {
 		uploadServiceDID, err = did.Parse(cfg.UCAN.Services.Upload.DID)
@@ -288,9 +325,11 @@ func loadBaseConfig(path string) (*baseConfigValues, error) {
 		serviceAddress:          cfg.PDP.Contracts.Service,
 		serviceViewAddress:      cfg.PDP.Contracts.ServiceView,
 		paymentsAddress:         cfg.PDP.Contracts.Payments,
-		usdfcAddress:            cfg.PDP.Contracts.USDFCToken,
+		paymentTokenAddress:     paymentToken,
 		chainID:                 cfg.PDP.ChainID,
 		payerAddress:            cfg.PDP.PayerAddress,
+		payeeAddress:            cfg.PDP.PayeeAddress,
+		storageTermsID:          cfg.PDP.StorageTermsID,
 		indexingServiceDID:      cfg.UCAN.Services.Indexer.DID,
 		indexingServiceURL:      cfg.UCAN.Services.Indexer.URL,
 		egressTrackerServiceDID: cfg.UCAN.Services.EgressTracker.DID,
@@ -395,7 +434,7 @@ func loadPresets(cmd *cobra.Command) (presets.Network, *baseConfigValues, error)
 		serviceAddress:          preset.SmartContracts.Service.String(),
 		serviceViewAddress:      preset.SmartContracts.ServiceView.String(),
 		paymentsAddress:         preset.SmartContracts.Payments.String(),
-		usdfcAddress:            preset.SmartContracts.USDFCToken.String(),
+		paymentTokenAddress:     preset.SmartContracts.PaymentToken.String(),
 		chainID:                 preset.SmartContracts.ChainID.String(),
 		payerAddress:            preset.SmartContracts.PayerAddress.String(),
 		indexingServiceDID:      indexingServiceDID,
@@ -542,6 +581,27 @@ func parseAndValidateFlags(cmd *cobra.Command) (*initFlags, error) {
 		}
 	}
 
+	payeeAddress, err := cmd.Flags().GetString("payee-address")
+	if err != nil {
+		return nil, fmt.Errorf("error reading --payee-address: %w", err)
+	}
+	if payeeAddress != "" {
+		if _, err := config.ParsePayeeAddress(payeeAddress); err != nil {
+			return nil, fmt.Errorf("invalid --payee-address: %w", err)
+		}
+	} else if baseValues.payeeAddress != "" {
+		// The flag takes precedence over a payee from --base-config.
+		payeeAddress = baseValues.payeeAddress
+		if _, err := config.ParsePayeeAddress(payeeAddress); err != nil {
+			return nil, fmt.Errorf("invalid pdp.payee_address in --base-config: %w", err)
+		}
+	}
+
+	requireExistingProofSet, err := cmd.Flags().GetBool("require-existing-proof-set")
+	if err != nil {
+		return nil, fmt.Errorf("error reading --require-existing-proof-set: %w", err)
+	}
+
 	host, err := cmd.Flags().GetString("host")
 	if err != nil {
 		return nil, fmt.Errorf("error reading --host: %w", err)
@@ -641,23 +701,25 @@ func parseAndValidateFlags(cmd *cobra.Command) (*initFlags, error) {
 	}
 
 	return &initFlags{
-		network:               network,
-		host:                  host,
-		port:                  port,
-		dataDir:               dataDir,
-		tempDir:               tempDir,
-		blobDir:               blobDir,
-		keyFile:               keyFile,
-		publicURL:             parsedURL,
-		insecureDIDResolution: insecureDIDResolution,
-		walletPath:            walletPath,
-		lotusEndpoint:         lotusEndpoint,
-		lotusAuthToken:        lotusAuthToken,
-		operatorEmail:         operatorEmail,
-		delegatorURL:          delegatorURL,
-		plcDirectory:          plcDirectory,
-		baseConfig:            baseValues,
-		storage:               storage,
+		network:                 network,
+		host:                    host,
+		port:                    port,
+		dataDir:                 dataDir,
+		tempDir:                 tempDir,
+		blobDir:                 blobDir,
+		keyFile:                 keyFile,
+		publicURL:               parsedURL,
+		insecureDIDResolution:   insecureDIDResolution,
+		walletPath:              walletPath,
+		lotusEndpoint:           lotusEndpoint,
+		lotusAuthToken:          lotusAuthToken,
+		payeeAddress:            payeeAddress,
+		operatorEmail:           operatorEmail,
+		delegatorURL:            delegatorURL,
+		plcDirectory:            plcDirectory,
+		requireExistingProofSet: requireExistingProofSet,
+		baseConfig:              baseValues,
+		storage:                 storage,
 	}, nil
 }
 
@@ -686,27 +748,8 @@ func createNode(ctx context.Context, flags *initFlags) (*fx.App, *service.PDPSer
 			Port:      flags.port,
 			PublicURL: *flags.publicURL,
 		},
-		Storage: lo.Must(repoConfig.ToAppConfig()),
-		PDPService: lo.Must(config.PDPServiceConfig{
-			OwnerAddress:   walletKey.Address.String(),
-			LotusEndpoint:  flags.lotusEndpoint,
-			LotusAuthToken: flags.lotusAuthToken,
-			SigningService: config.SigningServiceConfig{
-				DID: flags.baseConfig.signingServiceDID,
-				URL: flags.baseConfig.signingServiceURL,
-			},
-			Contracts: config.ContractAddresses{
-				Verifier:         flags.baseConfig.verifierAddress,
-				ProviderRegistry: flags.baseConfig.providerRegistryAddress,
-				Service:          flags.baseConfig.serviceAddress,
-				ServiceView:      flags.baseConfig.serviceViewAddress,
-				Payments:         flags.baseConfig.paymentsAddress,
-				USDFCToken:       flags.baseConfig.usdfcAddress,
-			},
-			ChainID:      flags.baseConfig.chainID,
-			PayerAddress: flags.baseConfig.payerAddress,
-			Aggregation:  config.DefaultAggregationConfig(),
-		}.ToAppConfig()),
+		Storage:    lo.Must(repoConfig.ToAppConfig()),
+		PDPService: lo.Must(initPDPServiceConfig(flags, walletKey.Address).ToAppConfig()),
 		Replicator: appcfg.DefaultReplicatorConfig(),
 	}
 
@@ -768,7 +811,9 @@ func walletKeyFromWalletFile(walletPath string) (*wallet.Key, error) {
 	return wallet.NewKey(keystore.KeyInfo{PrivateKey: ki.PrivateKey})
 }
 
-func registerWithContract(ctx context.Context, cmd *cobra.Command, id ucan.Issuer, pdpSvc *service.PDPService) (uint64, error) {
+// payee is the explicitly configured payee (empty when none was given); it
+// only reaches the chain when the node is not yet registered.
+func registerWithContract(ctx context.Context, cmd *cobra.Command, id ucan.Issuer, pdpSvc *service.PDPService, payee string) (uint64, error) {
 	// check if the provider is already registered with the contract
 	status, err := pdpSvc.GetProviderStatus(ctx)
 	if err != nil {
@@ -776,6 +821,7 @@ func registerWithContract(ctx context.Context, cmd *cobra.Command, id ucan.Issue
 	}
 	// already registered, return the provider id
 	if status.IsRegistered {
+		warnPayeeMismatch(cmd, payee, status.Payee)
 		return status.ID, nil
 	}
 	// else we need to register
@@ -787,9 +833,8 @@ func registerWithContract(ctx context.Context, cmd *cobra.Command, id ucan.Issue
 	}
 
 	cmd.PrintErrln("⏳ Waiting for registration to be confirmed on-chain...")
-	// contract.FSRegister fires the registerProvider tx without local tracking,
-	// so we confirm by polling on-chain status until the provider appears in the
-	// registry.
+	// The registerProvider tx is not tracked locally, so we confirm by polling
+	// on-chain status until the provider appears in the registry.
 	ticker := time.NewTicker(10 * time.Second)
 	defer ticker.Stop()
 	for {
@@ -810,9 +855,75 @@ func registerWithContract(ctx context.Context, cmd *cobra.Command, id ucan.Issue
 	}
 }
 
-// setupProofSet creates or finds an existing proof set
-func setupProofSet(ctx context.Context, cmd *cobra.Command, pdpSvc *service.PDPService) (uint64, error) {
-	proofSets, err := pdpSvc.ListProofSets(ctx)
+// warnPayeeMismatch tells the operator when an already-registered node was
+// given a payee the registry does not hold: registration is skipped, so the
+// configured payee changes nothing on chain.
+func warnPayeeMismatch(cmd *cobra.Command, configured string, registered common.Address) {
+	if configured == "" || common.HexToAddress(configured) == registered {
+		return
+	}
+	cmd.PrintErrf("⚠️  This node is already registered with payee %s. The configured payee %s applies only at first registration, so payments still go to %s.\n",
+		registered, configured, registered)
+}
+
+// proofSetService is the part of the PDP service init uses to find, adopt or
+// create the node's proof set.
+type proofSetService interface {
+	ListProofSets(ctx context.Context) ([]types.ProofSet, error)
+	PendingProofSetCreates(ctx context.Context) ([]common.Hash, error)
+	CreateProofSet(ctx context.Context) (common.Hash, error)
+	GetProofSetStatus(ctx context.Context, txHash common.Hash) (*types.ProofSetStatus, error)
+}
+
+var _ proofSetService = (*service.PDPService)(nil)
+
+// proofSetPollInterval is how often init checks on a proof set creation.
+const proofSetPollInterval = 10 * time.Second
+
+// postgresLocation names the database a Postgres URL points at by host and
+// database name. It leaves out the user and password.
+func postgresLocation(u url.URL) string {
+	return fmt.Sprintf("Postgres database %q on host %s", strings.TrimPrefix(u.Path, "/"), u.Host)
+}
+
+// requireExistingProofSet returns nil when the database holds exactly one
+// confirmed proof set. Otherwise it returns an error naming the database it
+// read (db) and any unresolved creation. A pending creation does not count.
+func requireExistingProofSet(ctx context.Context, svc proofSetService, db url.URL) error {
+	where := postgresLocation(db)
+	proofSets, err := svc.ListProofSets(ctx)
+	if err != nil {
+		return fmt.Errorf("listing proof sets in %s: %w", where, err)
+	}
+	switch {
+	case len(proofSets) == 1:
+		return nil
+	case len(proofSets) > 1:
+		ids := make([]string, len(proofSets))
+		for i, ps := range proofSets {
+			ids[i] = fmt.Sprint(ps.ID)
+		}
+		return fmt.Errorf("%s holds %d proof sets (IDs %s), and a node needs exactly one", where, len(proofSets), strings.Join(ids, ", "))
+	}
+
+	pending, err := svc.PendingProofSetCreates(ctx)
+	if err != nil {
+		return fmt.Errorf("listing unresolved proof set creations in %s: %w", where, err)
+	}
+	msg := fmt.Sprintf("no proof set found in %s, so this node was never initialised against this database.", where)
+	if len(pending) > 0 {
+		msg += fmt.Sprintf(" Unresolved proof set creation: transaction %s; running init without the flag waits for it instead of creating another.", joinHashes(pending))
+	}
+	msg += " Creating a proof set means running piri init without --require-existing-proof-set, which pays the proof set creation fee."
+	return errors.New(msg)
+}
+
+// setupProofSet returns the node's proof set ID. It uses the one proof set
+// the database holds, or waits for the one unresolved creation, or creates a
+// proof set and waits for it. It refuses more than one proof set or more than
+// one unresolved creation, since it cannot tell which belongs to this node.
+func setupProofSet(ctx context.Context, cmd *cobra.Command, svc proofSetService, poll time.Duration) (uint64, error) {
+	proofSets, err := svc.ListProofSets(ctx)
 	if err != nil {
 		return 0, fmt.Errorf("listing proof sets: %w", err)
 	}
@@ -826,26 +937,64 @@ func setupProofSet(ctx context.Context, cmd *cobra.Command, pdpSvc *service.PDPS
 		return proofSets[0].ID, nil
 	}
 
-	// Create new proof set
-	cmd.PrintErrln("📝 Creating new proof set...")
-	tx, err := pdpSvc.CreateProofSet(ctx)
+	pending, err := svc.PendingProofSetCreates(ctx)
 	if err != nil {
-		return 0, fmt.Errorf("creating proof set: %w", err)
+		return 0, fmt.Errorf("listing unresolved proof set creations: %w", err)
 	}
 
+	var tx common.Hash
+	switch len(pending) {
+	case 0:
+		cmd.PrintErrln("📝 Creating new proof set...")
+		tx, err = svc.CreateProofSet(ctx)
+		if err != nil {
+			return 0, fmt.Errorf("creating proof set: %w", err)
+		}
+	case 1:
+		tx = pending[0]
+		cmd.PrintErrf("🔁 Found an unresolved proof set creation (tx %s); waiting for it instead of creating another\n", tx.Hex())
+	default:
+		return 0, fmt.Errorf("%d unresolved proof set creations, cannot tell which belongs to this node: transactions %s", len(pending), joinHashes(pending))
+	}
+
+	return waitForProofSet(ctx, cmd, svc, tx, poll)
+}
+
+// waitForProofSet polls the creation in transaction tx every poll until it
+// records a proof set, and returns the proof set's ID. It returns an error if
+// the transaction failed.
+func waitForProofSet(ctx context.Context, cmd *cobra.Command, svc proofSetService, tx common.Hash, poll time.Duration) (uint64, error) {
 	cmd.PrintErrf("⏳ Waiting for proof set creation to be confirmed on-chain (tx %s)...\n", tx.Hex())
+	start := time.Now()
+	ticker := time.NewTicker(poll)
+	defer ticker.Stop()
 	for {
-		time.Sleep(10 * time.Second)
-		status, err := pdpSvc.GetProofSetStatus(ctx, tx)
+		select {
+		case <-ctx.Done():
+			return 0, ctx.Err()
+		case <-ticker.C:
+		}
+		status, err := svc.GetProofSetStatus(ctx, tx)
 		if err != nil {
 			return 0, fmt.Errorf("getting proof set status: %w", err)
 		}
-		cmd.PrintErrf("   Transaction status: %s\n", status.TxStatus)
+		if status.Failed {
+			return 0, fmt.Errorf("proof set creation transaction %s failed on chain (status %q), so no proof set was created; running init again creates a new one", tx.Hex(), status.TxStatus)
+		}
 		if status.ID > 0 {
 			cmd.PrintErrf("✅ Proof set created with ID: %d\n", status.ID)
 			return status.ID, nil
 		}
+		cmd.PrintErrf("   Transaction %s status: %s (waiting %s)\n", tx.Hex(), status.TxStatus, time.Since(start).Round(time.Second))
 	}
+}
+
+func joinHashes(hashes []common.Hash) string {
+	s := make([]string, len(hashes))
+	for i, h := range hashes {
+		s[i] = h.Hex()
+	}
+	return strings.Join(s, ", ")
 }
 
 // registerWithDelegator handles registration with the delegator service.
@@ -967,6 +1116,34 @@ func encodeProofChain(wire []byte) (string, error) {
 	return base64.StdEncoding.EncodeToString(wire), nil
 }
 
+// initPDPServiceConfig is the PDP section init both runs the node with
+// (createNode) and writes to the config (generateConfig), so the payee
+// registered on chain is the one the written config names.
+func initPDPServiceConfig(flags *initFlags, owner common.Address) config.PDPServiceConfig {
+	return config.PDPServiceConfig{
+		OwnerAddress:   owner.String(),
+		LotusEndpoint:  flags.lotusEndpoint,
+		LotusAuthToken: flags.lotusAuthToken,
+		SigningService: config.SigningServiceConfig{
+			DID: flags.baseConfig.signingServiceDID,
+			URL: flags.baseConfig.signingServiceURL,
+		},
+		Contracts: config.ContractAddresses{
+			Verifier:         flags.baseConfig.verifierAddress,
+			ProviderRegistry: flags.baseConfig.providerRegistryAddress,
+			Service:          flags.baseConfig.serviceAddress,
+			ServiceView:      flags.baseConfig.serviceViewAddress,
+			Payments:         flags.baseConfig.paymentsAddress,
+			PaymentToken:     flags.baseConfig.paymentTokenAddress,
+		},
+		ChainID:        flags.baseConfig.chainID,
+		PayerAddress:   flags.baseConfig.payerAddress,
+		PayeeAddress:   flags.payeeAddress,
+		StorageTermsID: flags.baseConfig.storageTermsID,
+		Aggregation:    config.DefaultAggregationConfig(),
+	}
+}
+
 // generateConfig generates the final configuration for the user
 func generateConfig(cfg *appcfg.AppConfig, flags *initFlags, ownerAddress common.Address, proofSetID uint64, indexerProof string, egressTrackerProof string) (config.FullServerConfig, error) {
 	// Derive egress tracker receipts endpoint from URL if available
@@ -1006,26 +1183,7 @@ func generateConfig(cfg *appcfg.AppConfig, flags *initFlags, ownerAddress common
 			Host:      cfg.Server.Host,
 			PublicURL: flags.publicURL.String(),
 		},
-		PDPService: config.PDPServiceConfig{
-			OwnerAddress:   ownerAddress.String(),
-			LotusEndpoint:  flags.lotusEndpoint,
-			LotusAuthToken: flags.lotusAuthToken,
-			SigningService: config.SigningServiceConfig{
-				DID: flags.baseConfig.signingServiceDID,
-				URL: flags.baseConfig.signingServiceURL,
-			},
-			Contracts: config.ContractAddresses{
-				Verifier:         flags.baseConfig.verifierAddress,
-				ProviderRegistry: flags.baseConfig.providerRegistryAddress,
-				Service:          flags.baseConfig.serviceAddress,
-				ServiceView:      flags.baseConfig.serviceViewAddress,
-				Payments:         flags.baseConfig.paymentsAddress,
-				USDFCToken:       flags.baseConfig.usdfcAddress,
-			},
-			ChainID:      flags.baseConfig.chainID,
-			PayerAddress: flags.baseConfig.payerAddress,
-			Aggregation:  config.DefaultAggregationConfig(),
-		},
+		PDPService: initPDPServiceConfig(flags, ownerAddress),
 		UCANService: config.UCANServiceConfig{
 			InsecureDIDResolution: flags.insecureDIDResolution,
 			Services: config.ServicesConfig{
@@ -1094,9 +1252,17 @@ func doInit(cmd *cobra.Command, _ []string) error {
 	cmd.PrintErrf("✅ Node created with DID: %s\n", cfg.Identity.Issuer.DID().String())
 	cmd.PrintErrln()
 
-	// Step 3: Register with the smart contract (Curio's contract.FSRegister)
+	// Step 3: Register with the smart contract
 	cmd.PrintErrln("[3/6] Registering provider with contract...")
-	providerID, err := registerWithContract(ctx, cmd, cfg.Identity.Issuer, pdpSvc)
+	// A guarded run checks for the proof set before sending any transaction,
+	// so one against the wrong database or wallet changes nothing on chain.
+	if flags.requireExistingProofSet {
+		if err := requireExistingProofSet(ctx, pdpSvc, cfg.Storage.Database.Postgres.URL); err != nil {
+			return err
+		}
+		cmd.PrintErrln("✅ Found this node's proof set (--require-existing-proof-set)")
+	}
+	providerID, err := registerWithContract(ctx, cmd, cfg.Identity.Issuer, pdpSvc, flags.payeeAddress)
 	if err != nil {
 		return err
 	}
@@ -1105,7 +1271,7 @@ func doInit(cmd *cobra.Command, _ []string) error {
 
 	// Step 4: Create or find proof set
 	cmd.PrintErrln("[4/6] Setting up proof set...")
-	proofSetID, err := setupProofSet(ctx, cmd, pdpSvc)
+	proofSetID, err := setupProofSet(ctx, cmd, pdpSvc, proofSetPollInterval)
 	if err != nil {
 		return err
 	}

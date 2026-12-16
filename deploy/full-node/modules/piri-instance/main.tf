@@ -8,6 +8,7 @@ locals {
     lotus_endpoint = var.pdp_lotus_endpoint
     operator_email = var.operator_email
     public_url     = "https://${var.domain_name}"
+    payee_address  = var.payee_address
   })
   
   install_from_release_script = file("${path.module}/scripts/install-from-release.sh")

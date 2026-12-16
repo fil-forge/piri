@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os"
 	"runtime"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -72,6 +73,41 @@ func startHarmonyPostgres() {
 // unavailable.
 func NewHarmonyDB(t testing.TB) *harmonydb.DB {
 	t.Helper()
+	db, err := schema.NewDB(freshDatabase(t))
+	if err != nil {
+		t.Fatalf("building harmonydb: %v", err)
+	}
+	// harmonyquery.DB exposes no Close; each test's pool dies with the
+	// process, and the container is removed by testcontainers' reaper.
+	return db
+}
+
+// NewCurioHarmonyDB returns a harmonydb.DB on a fresh database with Curio's
+// own migrations applied, the schema piri's curated one is a subset of.
+// Skips the test when Docker/Postgres is unavailable.
+func NewCurioHarmonyDB(t testing.TB) *harmonydb.DB {
+	t.Helper()
+	u := freshDatabase(t)
+	pass, _ := u.User.Password()
+	db, err := harmonydb.NewFromConfig(harmonydb.Config{
+		Hosts:    []string{u.Hostname()},
+		Port:     u.Port(),
+		Username: u.User.Username(),
+		Password: pass,
+		Database: strings.TrimPrefix(u.Path, "/"),
+		SSLMode:  "disable",
+		Schema:   schema.HarmonyDBSchema,
+	})
+	if err != nil {
+		t.Fatalf("building curio harmonydb: %v", err)
+	}
+	return db
+}
+
+// freshDatabase creates an empty database in the shared container and
+// returns its URL.
+func freshDatabase(t testing.TB) url.URL {
+	t.Helper()
 	startHarmonyPostgres()
 	if harmonyPGErr != nil {
 		t.Skipf("postgres unavailable: %v", harmonyPGErr)
@@ -90,11 +126,5 @@ func NewHarmonyDB(t testing.TB) *harmonydb.DB {
 
 	u := harmonyPGURL
 	u.Path = "/" + dbName
-	db, err := schema.NewDB(u)
-	if err != nil {
-		t.Fatalf("building harmonydb: %v", err)
-	}
-	// harmonyquery.DB exposes no Close; each test's pool dies with the
-	// process, and the container is removed by testcontainers' reaper.
-	return db
+	return u
 }

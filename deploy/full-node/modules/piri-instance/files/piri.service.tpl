@@ -21,6 +21,9 @@ ExecStartPre=/bin/bash -c '/usr/local/bin/piri init \
   --lotus-endpoint="${lotus_endpoint}" \
   --operator-email="${operator_email}" \
   --public-url="${public_url}" \
+%{ if payee_address != "" ~}
+  --payee-address="${payee_address}" \
+%{ endif ~}
   > /etc/piri/config.toml'
 
 ExecStart=/usr/local/bin/piri serve --config=/etc/piri/config.toml

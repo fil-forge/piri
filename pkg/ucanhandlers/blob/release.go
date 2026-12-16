@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"slices"
 
 	"github.com/ipfs/go-cid"
 	"github.com/multiformats/go-multihash"
@@ -12,11 +13,13 @@ import (
 	"go.uber.org/fx"
 
 	"github.com/fil-forge/libforge/commands/blob"
+	"github.com/fil-forge/libforge/commands/stripe"
 	"github.com/fil-forge/libforge/digestutil"
 	"github.com/fil-forge/libforge/identity"
 	"github.com/fil-forge/ucantone/binding"
 	"github.com/fil-forge/ucantone/did"
 	"github.com/fil-forge/ucantone/errors"
+	"github.com/fil-forge/ucantone/ipld/datamodel"
 	"github.com/fil-forge/ucantone/server"
 	"github.com/fil-forge/ucantone/ucan"
 	"github.com/fil-forge/ucantone/validator"
@@ -82,17 +85,24 @@ func NewBlobReleaseHandler(deps ReleaseDeps) server.Route {
 		// The route's middleware has already required an invocation subjected to
 		// this provider and issued by someone it delegated to (pkg/ucanhandlers).
 
-		// The release must be caused by a /blob/remove invocation rooted at
-		// the space — the node verifies it rather than trusting the upload
-		// service's word that the space asked for removal.
-		if err := validateReleaseCause(req.Context(), deps.Resolver, req, args); err != nil {
+		// The release must be caused by a /blob/remove or /stripe/remove
+		// invocation rooted at the space, or by the failed /stripe/accept of
+		// the stripe the claim was made for. The node verifies it rather
+		// than trusting the upload service's word that the claim is to go.
+		failed, err := validateReleaseCause(req.Context(), deps.Resolver, req, args)
+		if err != nil {
 			return rsp.SetFailure(err)
 		}
 
 		if err := Release(req.Context(), deps, &ReleaseRequest{
-			Space:  args.Space,
-			Digest: args.Digest,
+			Space:        args.Space,
+			Digest:       args.Digest,
+			FailedStripe: failed,
 		}); err != nil {
+			var named errors.Named
+			if errors.As(err, &named) {
+				return rsp.SetFailure(named)
+			}
 			return err
 		}
 
@@ -100,21 +110,29 @@ func NewBlobReleaseHandler(deps ReleaseDeps) server.Route {
 	})
 }
 
-// validateReleaseCause resolves the release's cause — the /blob/remove
-// invocation linked by args.Cause — from the request container and verifies
-// it justifies the release: it must be a /blob/remove task whose subject is
-// args.Space and whose digest is args.Digest, carrying a valid proof chain
-// rooted at the space. An envelope missing from the container or a
-// non-/blob/remove task fails with UnknownCause; a subject/digest mismatch
-// or a cause that fails UCAN validation fails with InvalidCause.
+// validateReleaseCause resolves the release's cause, the task linked by
+// args.Cause, from the request container and verifies it justifies the
+// release.
+//
+// A removal must have args.Space as its subject, carry a valid proof chain
+// rooted at the space, and cover args.Digest: a /blob/remove names the digest,
+// and a /stripe/remove names a stripe whose record, in the release's
+// metadata, lists it.
+//
+// A /stripe/accept must have failed, as [validateFailedStripe] checks. It
+// justifies releasing only a claim made for that stripe, and what identifies
+// such a claim is returned for [Release] to check against the claim.
+//
+// An envelope missing from the container or a task of another command fails
+// with UnknownCause; every other failure is InvalidCause.
 func validateReleaseCause(
 	ctx context.Context,
 	resolver did.Resolver,
 	req *binding.Request[*blob.ReleaseArguments],
 	args *blob.ReleaseArguments,
-) error {
-	// args.Cause links the /blob/remove task, so match on the task link,
-	// not the invocation envelope link.
+) (*FailedStripe, error) {
+	// args.Cause links the removal task, so match on the task link, not the
+	// invocation envelope link.
 	var cause ucan.Invocation
 	for _, inv := range req.Metadata().Invocations() {
 		if inv.Task().Link() == args.Cause {
@@ -123,30 +141,43 @@ func validateReleaseCause(
 		}
 	}
 	if cause == nil {
-		return blob.ErrUnknownCause
-	}
-	if cause.Command() != blob.Remove.Command {
-		return blob.ErrUnknownCause
+		return nil, blob.ErrUnknownCause
 	}
 
-	var removeArgs blob.RemoveArguments
-	if err := removeArgs.UnmarshalCBOR(bytes.NewReader(cause.ArgumentsBytes())); err != nil {
-		return errors.New(
-			blob.InvalidCauseErrorName,
-			"decoding %s args: %s", blob.Remove.Command, err,
-		)
+	switch cause.Command() {
+	case blob.Remove.Command:
+		var removeArgs blob.RemoveArguments
+		if err := removeArgs.UnmarshalCBOR(bytes.NewReader(cause.ArgumentsBytes())); err != nil {
+			return nil, errors.New(
+				blob.InvalidCauseErrorName,
+				"decoding %s args: %s", blob.Remove.Command, err,
+			)
+		}
+		if !bytes.Equal(removeArgs.Digest, args.Digest) {
+			return nil, errors.New(
+				blob.InvalidCauseErrorName,
+				"cause digest %s is not %s",
+				digestutil.Format(removeArgs.Digest), digestutil.Format(args.Digest),
+			)
+		}
+	case stripe.Accept.Command:
+		failed, err := validateFailedStripe(ctx, resolver, req, cause, args)
+		if err != nil {
+			return nil, errors.New(blob.InvalidCauseErrorName, "%s", err)
+		}
+		return failed, nil
+	case stripe.Remove.Command:
+		if err := checkStripeRecord(req.Invocation().MetadataBytes(), cause, args.Digest); err != nil {
+			return nil, errors.New(blob.InvalidCauseErrorName, "%s", err)
+		}
+	default:
+		return nil, blob.ErrUnknownCause
 	}
+
 	if cause.Task().Subject() != args.Space {
-		return errors.New(
+		return nil, errors.New(
 			blob.InvalidCauseErrorName,
 			"cause subject %s is not space %s", cause.Task().Subject(), args.Space,
-		)
-	}
-	if !bytes.Equal(removeArgs.Digest, args.Digest) {
-		return errors.New(
-			blob.InvalidCauseErrorName,
-			"cause digest %s is not %s",
-			digestutil.Format(removeArgs.Digest), digestutil.Format(args.Digest),
 		)
 	}
 
@@ -157,17 +188,173 @@ func validateReleaseCause(
 		validator.WithProofResolver(validator.ProofsFromContainer(req.Metadata())),
 		validator.WithDIDResolver(resolver),
 	); err != nil {
-		return errors.New(
+		return nil, errors.New(
 			blob.InvalidCauseErrorName,
 			"cause not authorized: %s", err,
 		)
 	}
-	return nil
+	return nil, nil
+}
+
+// FailedStripe identifies the claims a stripe that failed leaves on a node.
+type FailedStripe struct {
+	// Add is the space's `/stripe/add` task. The allocation behind a claim
+	// made for the stripe names it as its cause.
+	Add cid.Cid
+	// Accepts are the `/blob/accept` tasks of the stripe's slots. One of
+	// them made a claim that was made for the stripe.
+	Accepts []cid.Cid
+}
+
+// validateFailedStripe checks that cause, a /stripe/accept task, shows the
+// stripe it was to complete in args.Space failed, and returns what
+// identifies the claims made for that stripe.
+//
+// The space removes nothing here: a stripe that failed was never stored. What
+// ties the release to the space is the claim, which the node made for a put
+// into an allocation whose cause is the space's /stripe/add. The request
+// carries that /stripe/add, which must be the space's own: without it, the
+// upload service could name the accept of any blob as a slot of a stripe.
+// That the stripe failed is the upload service's to say, so the
+// /stripe/accept and its failure receipt must both be signed by the issuer
+// of the release. Neither task is checked against the time now: the
+// /stripe/add is validated as it stood when it was sent, and the receipt of
+// the /stripe/accept shows that it ran.
+func validateFailedStripe(
+	ctx context.Context,
+	resolver did.Resolver,
+	req *binding.Request[*blob.ReleaseArguments],
+	cause ucan.Invocation,
+	args *blob.ReleaseArguments,
+) (*FailedStripe, error) {
+	issuer := req.Invocation().Issuer()
+	if cause.Issuer() != issuer {
+		return nil, fmt.Errorf("%s is issued by %s, not the issuer of the release %s", stripe.Accept.Command, cause.Issuer(), issuer)
+	}
+	if err := validator.ValidateToken(ctx, cause,
+		validator.WithDIDResolver(resolver),
+		validator.WithValidationTime(0),
+	); err != nil {
+		return nil, fmt.Errorf("verifying %s: %w", stripe.Accept.Command, err)
+	}
+
+	rcpt, ok := req.Metadata().Receipt(args.Cause)
+	if !ok {
+		return nil, fmt.Errorf("%s receipt for %s not in the request", stripe.Accept.Command, args.Cause)
+	}
+	if rcpt.Issuer() != issuer {
+		return nil, fmt.Errorf("%s receipt is issued by %s, not the issuer of the release %s", stripe.Accept.Command, rcpt.Issuer(), issuer)
+	}
+	if err := validator.ValidateReceipt(ctx, rcpt, validator.WithDIDResolver(resolver)); err != nil {
+		return nil, fmt.Errorf("verifying %s receipt: %w", stripe.Accept.Command, err)
+	}
+	if rcpt.Out().IsOK() {
+		return nil, fmt.Errorf("%s receipt reports that the stripe was stored", stripe.Accept.Command)
+	}
+
+	var acceptArgs stripe.AcceptArguments
+	if err := acceptArgs.UnmarshalCBOR(bytes.NewReader(cause.ArgumentsBytes())); err != nil {
+		return nil, fmt.Errorf("decoding %s args: %w", stripe.Accept.Command, err)
+	}
+	if acceptArgs.Space != args.Space {
+		return nil, fmt.Errorf("%s is for space %s, not %s", stripe.Accept.Command, acceptArgs.Space, args.Space)
+	}
+	accepts := make([]cid.Cid, 0, len(acceptArgs.Accept))
+	for _, awaited := range acceptArgs.Accept {
+		accepts = append(accepts, awaited.Task)
+	}
+	if len(accepts) == 0 {
+		return nil, fmt.Errorf("%s names no %s task", stripe.Accept.Command, blob.Accept.Command)
+	}
+
+	var add ucan.Invocation
+	for _, inv := range req.Metadata().Invocations() {
+		if inv.Command() != stripe.Add.Command {
+			continue
+		}
+		if add != nil {
+			return nil, fmt.Errorf("the request holds more than one %s", stripe.Add.Command)
+		}
+		add = inv
+	}
+	if add == nil {
+		return nil, fmt.Errorf("%s not in the request", stripe.Add.Command)
+	}
+	if add.Task().Subject() != args.Space {
+		return nil, fmt.Errorf("%s subject %s is not space %s", stripe.Add.Command, add.Task().Subject(), args.Space)
+	}
+	// The add expired long before its stripe failed. It is validated at a
+	// moment it was sent for: the last second before its own expiry.
+	options := []validator.Option{
+		validator.WithProofResolver(validator.ProofsFromContainer(req.Metadata())),
+		validator.WithDIDResolver(resolver),
+	}
+	if exp := add.Expiration(); exp != nil {
+		options = append(options, validator.WithValidationTime(*exp-1))
+	}
+	if err := validator.ValidateInvocation(ctx, add, options...); err != nil {
+		return nil, fmt.Errorf("%s not authorized: %w", stripe.Add.Command, err)
+	}
+	return &FailedStripe{Add: add.Task().Link(), Accepts: accepts}, nil
+}
+
+// checkStripeRecord ties a /stripe/remove cause to the release's digest. The
+// removal names only the link of the stripe's record, so the release carries
+// the record in its metadata. The upload service that sent it is not trusted:
+// the record must be the one whose link the space signed, and list the digest
+// as one of its pieces.
+func checkStripeRecord(meta []byte, cause ucan.Invocation, digest multihash.Multihash) error {
+	var removeArgs stripe.RemoveArguments
+	if err := removeArgs.UnmarshalCBOR(bytes.NewReader(cause.ArgumentsBytes())); err != nil {
+		return fmt.Errorf("decoding %s args: %w", stripe.Remove.Command, err)
+	}
+	fields := datamodel.Map{}
+	if len(meta) > 0 {
+		if err := fields.UnmarshalCBOR(bytes.NewReader(meta)); err != nil {
+			return fmt.Errorf("decoding release metadata: %w", err)
+		}
+	}
+	raw, ok := fields[blob.StripeRecordMetadataKey].([]byte)
+	if !ok {
+		return fmt.Errorf("release metadata holds no stripe record")
+	}
+	var record stripe.Record
+	r := bytes.NewReader(raw)
+	if err := record.UnmarshalCBOR(r); err != nil {
+		return fmt.Errorf("decoding stripe record: %w", err)
+	}
+	if r.Len() > 0 {
+		return fmt.Errorf("stripe record is followed by %d more bytes", r.Len())
+	}
+	link, err := record.Link()
+	if err != nil {
+		return fmt.Errorf("linking stripe record: %w", err)
+	}
+	if link != removeArgs.Stripe {
+		return fmt.Errorf("record %s is not the stripe removed, %s", link, removeArgs.Stripe)
+	}
+	var pieces [][]byte
+	switch {
+	case record.ReedSolomon != nil:
+		pieces = record.ReedSolomon.Pieces
+	case record.Copies != nil:
+		pieces = [][]byte{record.Copies.Digest}
+	}
+	for _, piece := range pieces {
+		if bytes.Equal(piece, digest) {
+			return nil
+		}
+	}
+	return fmt.Errorf("stripe %s has no piece %s", link, digestutil.Format(digest))
 }
 
 type ReleaseRequest struct {
 	Space  did.DID
 	Digest multihash.Multihash
+	// FailedStripe, when set, limits the release to a claim made for that
+	// stripe. Any other claim is refused with InvalidCause, and a blob the
+	// space has not accepted is left as it is.
+	FailedStripe *FailedStripe
 }
 
 // Release releases a space's claim on an accepted blob: it deletes the
@@ -210,6 +397,38 @@ func Release(ctx context.Context, deps ReleaseDeps, req *ReleaseRequest) (err er
 			return fmt.Errorf("getting acceptance: %w", err)
 		}
 		accepted := err == nil
+		if failed := req.FailedStripe; failed != nil {
+			// A stripe that failed drops only what was accepted for it. An
+			// allocation that was never accepted is dropped by a reject.
+			if !accepted {
+				log.Infow("no claim to release for the failed stripe")
+				return nil
+			}
+			if !slices.Contains(failed.Accepts, acc.Cause) {
+				return errors.New(blob.InvalidCauseErrorName,
+					"the claim on %s was accepted by %s, which the cause does not name",
+					digestutil.Format(req.Digest), acc.Cause)
+			}
+			// The accept was of a put into an allocation, and the allocation
+			// says what the space asked for.
+			if acc.Allocation == nil {
+				return errors.New(blob.InvalidCauseErrorName,
+					"the claim on %s does not say which allocation it accepted", digestutil.Format(req.Digest))
+			}
+			alloc, err := deps.Allocations.GetByTask(ctx, *acc.Allocation)
+			if errors.Is(err, store.ErrNotFound) {
+				return errors.New(blob.InvalidCauseErrorName,
+					"the allocation behind the claim on %s is gone", digestutil.Format(req.Digest))
+			} else if err != nil {
+				log.Errorw("getting the allocation behind the claim", "error", err)
+				return fmt.Errorf("getting the allocation behind the claim: %w", err)
+			}
+			if alloc.Cause != failed.Add {
+				return errors.New(blob.InvalidCauseErrorName,
+					"the claim on %s was allocated for %s, not the %s in the request",
+					digestutil.Format(req.Digest), alloc.Cause, stripe.Add.Command)
+			}
+		}
 		if accepted && acc.Site.Defined() {
 			// The claim's advertisement may still be queued rather than
 			// published; a location for a released blob must not go out.

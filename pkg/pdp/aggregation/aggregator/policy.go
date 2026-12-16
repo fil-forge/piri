@@ -1,11 +1,14 @@
 package aggregator
 
-// DefaultMinAggregateSize is 128 MiB.
+// DefaultMinAggregateSize is 8 MiB.
 //
-// This is a cost/latency choice, not a capacity one. Larger aggregates
-// amortize the on-chain addRoots transaction over more pieces but make a
-// blob wait longer before it is provable; smaller ones do the reverse.
-const DefaultMinAggregateSize uint64 = 128 << 20
+// A blob whose padded size is above it is added on-chain as a piece of its
+// own, so its removal retires that piece and waits on no other blob. A
+// smaller blob shares an aggregate, which is retired only once every blob in
+// it has been removed. A lower threshold gives more blobs a piece of their
+// own, at the cost of more pieces on-chain and more addRoots transactions for
+// the same bytes; it also shortens the wait before a small blob is provable.
+const DefaultMinAggregateSize uint64 = 8 << 20
 
 // MinAllowedAggregateSize is the floor for the configured threshold. Below
 // this the on-chain cost per byte stops being amortized in any meaningful

@@ -2,10 +2,12 @@ package config
 
 import (
 	"bytes"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/BurntSushi/toml"
+	"github.com/ethereum/go-ethereum/common"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -84,6 +86,79 @@ func TestPDPServiceConfig_ToAppConfig(t *testing.T) {
 		require.NoError(t, err)
 		assert.Empty(t, got.LotusAuthToken)
 	})
+
+	t.Run("payee defaults to the owner address", func(t *testing.T) {
+		got, err := validConfig().ToAppConfig()
+		require.NoError(t, err)
+		assert.Equal(t, got.OwnerAddress, got.PayeeAddress)
+	})
+
+	t.Run("carries an explicit payee through", func(t *testing.T) {
+		cfg := validConfig()
+		cfg.PayeeAddress = "0x00000000000000000000000000000000000000bb"
+		got, err := cfg.ToAppConfig()
+		require.NoError(t, err)
+		assert.Equal(t, common.HexToAddress("0x00000000000000000000000000000000000000bb"), got.PayeeAddress)
+	})
+
+	t.Run("accepts a checksummed payee", func(t *testing.T) {
+		cfg := validConfig()
+		cfg.PayeeAddress = "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed"
+		got, err := cfg.ToAppConfig()
+		require.NoError(t, err)
+		assert.Equal(t, common.HexToAddress("0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed"), got.PayeeAddress)
+	})
+
+	for _, payee := range []string{
+		"not-an-address",
+		"0x0000000000000000000000000000000000000000",
+		// no 0x prefix
+		"00000000000000000000000000000000000000bb",
+		// one letter's case flipped from the valid checksum above
+		"0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAeD",
+	} {
+		t.Run("rejects payee "+payee, func(t *testing.T) {
+			cfg := validConfig()
+			cfg.PayeeAddress = payee
+			_, err := cfg.ToAppConfig()
+			require.ErrorContains(t, err, "pdp.payee_address")
+		})
+	}
+
+	t.Run("leaves the storage terms ID absent when unset", func(t *testing.T) {
+		got, err := validConfig().ToAppConfig()
+		require.NoError(t, err)
+		assert.Nil(t, got.StorageTermsID)
+	})
+
+	for name, id := range map[string]string{
+		"all zero":          "0x0000000000000000000000000000000000000000000000000000000000000000",
+		"leading zero byte": "0x0046f3d4aabbccddeeff00112233445566778899aabbccddeeff001122aac587",
+	} {
+		t.Run("carries an explicit "+name+" storage terms ID through", func(t *testing.T) {
+			cfg := validConfig()
+			cfg.StorageTermsID = id
+			got, err := cfg.ToAppConfig()
+			require.NoError(t, err)
+			require.NotNil(t, got.StorageTermsID)
+			assert.Equal(t, id, got.StorageTermsID.Hex())
+		})
+	}
+
+	for name, id := range map[string]string{
+		"no 0x prefix":   "0046f3d4aabbccddeeff00112233445566778899aabbccddeeff001122aac587",
+		"31 bytes":       "0x46f3d4aabbccddeeff00112233445566778899aabbccddeeff001122aac587",
+		"33 bytes":       "0x000046f3d4aabbccddeeff00112233445566778899aabbccddeeff001122aac587",
+		"short zero":     "0x0",
+		"non-hex digits": "0xzz46f3d4aabbccddeeff00112233445566778899aabbccddeeff001122aac587",
+	} {
+		t.Run("rejects a storage terms ID with "+name, func(t *testing.T) {
+			cfg := validConfig()
+			cfg.StorageTermsID = id
+			_, err := cfg.ToAppConfig()
+			require.ErrorContains(t, err, "invalid pdp.storage_terms_id")
+		})
+	}
 }
 
 // TestCommpConfig_Delay pins the three states of the delay: absent is the
@@ -138,5 +213,38 @@ func TestCommpConfig_Delay(t *testing.T) {
 		buf.Reset()
 		require.NoError(t, toml.NewEncoder(&buf).Encode(absent))
 		assert.NotContains(t, buf.String(), "delay")
+	})
+}
+
+func TestResolvePaymentToken(t *testing.T) {
+	const (
+		token      = "0x00000000000000000000000000000000000000Aa"
+		otherToken = "0x00000000000000000000000000000000000000bb"
+	)
+	testCases := []struct {
+		desc                 string
+		paymentToken         string
+		deprecatedUSDFCToken string
+		want                 string
+	}{
+		{"only payment_token is set", token, "", token},
+		{"only the deprecated usdfc_token is set", "", token, token},
+		{"both keys name the same address in different case", token, strings.ToLower(token), token},
+		{"neither key is set", "", "", ""},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.desc, func(t *testing.T) {
+			got, err := ContractAddresses{
+				PaymentToken:         tc.paymentToken,
+				DeprecatedUSDFCToken: tc.deprecatedUSDFCToken,
+			}.ResolvePaymentToken()
+			require.NoError(t, err)
+			require.Equal(t, tc.want, got)
+		})
+	}
+
+	t.Run("both keys name different addresses", func(t *testing.T) {
+		_, err := ContractAddresses{PaymentToken: token, DeprecatedUSDFCToken: otherToken}.ResolvePaymentToken()
+		require.ErrorContains(t, err, "name different tokens")
 	})
 }

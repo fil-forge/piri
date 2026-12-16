@@ -70,6 +70,7 @@ func (p *PDPService) GetProofSetStatus(ctx context.Context, txHash common.Hash) 
 		TxHash:   common.HexToHash(create.CreateMessageHash),
 		TxStatus: txStatus,
 		Created:  create.DataSetCreated,
+		Failed:   create.Ok != nil && !*create.Ok,
 		ID:       id,
 		Service:  create.Service,
 	}, nil

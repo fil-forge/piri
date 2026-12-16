@@ -19,6 +19,10 @@ Payments flow through smart contracts on Filecoin:
 
 Payments are denominated in **USDFC**, a stablecoin on the Filecoin network.
 
+### Payee Wallet
+
+By default the payee is the same wallet that submits proofs. To receive payments in a different wallet, such as a cold wallet, pass `--payee-address` to [`piri init`](../cli/init.md) when you first set up the node. Piri never signs with the payee wallet, so only its address is needed. The payee is recorded in the provider registry at registration; setting the flag on a node that is already registered changes nothing. `piri client pdp provider status` shows the payee on record.
+
 ### Payment Rails
 
 A **rail** is a payment channel between a payer and a payee. Each rail has:

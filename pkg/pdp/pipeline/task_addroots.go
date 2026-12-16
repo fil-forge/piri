@@ -109,6 +109,9 @@ func (t *AddRootsTask) Do(ctx context.Context, taskID harmonytask.TaskID, stillO
 // them) and the submission buffer rows are done.
 func (t *AddRootsTask) retire(ctx context.Context, taskID harmonytask.TaskID, roots []string) error {
 	_, err := t.db.BeginTransaction(ctx, func(tx *harmonydb.Tx) (bool, error) {
+		if _, err := tx.Exec(lockRootSubmissions); err != nil {
+			return false, fmt.Errorf("locking root submissions: %w", err)
+		}
 		if _, err := tx.Exec(`
 			DELETE FROM pdp_blob_pipeline WHERE aggregate_root = ANY($1)
 		`, roots); err != nil {
@@ -118,6 +121,46 @@ func (t *AddRootsTask) retire(ctx context.Context, taskID harmonytask.TaskID, ro
 			DELETE FROM pdp_root_submissions WHERE add_task_id = $1
 		`, taskID); err != nil {
 			return false, fmt.Errorf("retiring submission rows: %w", err)
+		}
+		return true, nil
+	}, harmonydb.OptionRetry())
+	return err
+}
+
+// lockRootSubmissions serializes retire against healSubmissions until the
+// transaction ends.
+const lockRootSubmissions = `SELECT pg_advisory_xact_lock(hashtextextended('pdp_root_submissions', 0))`
+
+// healSubmissions re-creates submission rows lost between a fold and its
+// Submit call, from the pipeline rows that carry an aggregate_root, and frees
+// the rows of a PDPAddRoots task the engine has given up on (it deletes a task
+// after MaxFailures), so a later claim picks them up again. It takes the lock
+// retire holds: a heal that ran while retire's transaction was open
+// would read the pipeline rows retire is deleting and put back the submission
+// row retire deleted, leaving a root with no pieces.
+func healSubmissions(ctx context.Context, db *harmonydb.DB) error {
+	_, err := db.BeginTransaction(ctx, func(tx *harmonydb.Tx) (bool, error) {
+		if _, err := tx.Exec(lockRootSubmissions); err != nil {
+			return false, fmt.Errorf("locking root submissions: %w", err)
+		}
+		if _, err := tx.Exec(`
+			INSERT INTO pdp_root_submissions (root)
+			SELECT DISTINCT aggregate_root FROM pdp_blob_pipeline
+			WHERE aggregate_root IS NOT NULL
+			ON CONFLICT (root) DO NOTHING
+		`); err != nil {
+			return false, fmt.Errorf("healing submission rows: %w", err)
+		}
+		n, err := tx.Exec(`
+			UPDATE pdp_root_submissions SET add_task_id = NULL
+			WHERE add_task_id IS NOT NULL
+			  AND NOT EXISTS (SELECT 1 FROM harmony_task WHERE id = pdp_root_submissions.add_task_id)
+		`)
+		if err != nil {
+			return false, fmt.Errorf("reclaiming submission rows: %w", err)
+		}
+		if n > 0 {
+			log.Warnw("reclaimed submission rows from a PDPAddRoots task the engine gave up on", "rows", n)
 		}
 		return true, nil
 	}, harmonydb.OptionRetry())
@@ -151,14 +194,8 @@ func (t *AddRootsTask) TypeDetails() harmonytask.TaskTypeDetails {
 			t.lastBored = time.Now()
 			t.boredMu.Unlock()
 
-			// Heal submission rows lost between a fold and its Submit call.
-			if _, err := t.db.Exec(context.Background(), `
-				INSERT INTO pdp_root_submissions (root)
-				SELECT DISTINCT aggregate_root FROM pdp_blob_pipeline
-				WHERE aggregate_root IS NOT NULL
-				ON CONFLICT (root) DO NOTHING
-			`); err != nil {
-				return fmt.Errorf("healing submission rows: %w", err)
+			if err := healSubmissions(context.Background(), t.db); err != nil {
+				return err
 			}
 
 			batchSize := int(t.cfg.BatchSize())

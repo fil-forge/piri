@@ -44,6 +44,7 @@ piri serve [flags]
 | `--proof-set <id>` | Proof set ID to use with PDP | |
 | `--lotus-url <url>` | WebSocket URL for Lotus node | |
 | `--owner-address <address>` | Ethereum address to submit PDP proofs with (must be in piri wallet) | |
+| `--payee-address <address>` | Ethereum address that receives storage payments; used only when the node first registers | `--owner-address` |
 
 ## Example
 

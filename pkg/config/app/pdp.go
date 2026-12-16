@@ -20,7 +20,7 @@ type ContractAddresses struct {
 	Service          common.Address
 	ServiceView      common.Address
 	Payments         common.Address
-	USDFCToken       common.Address
+	PaymentToken     common.Address
 }
 
 type PDPServiceConfig struct {
@@ -39,12 +39,37 @@ type PDPServiceConfig struct {
 	ChainID *big.Int
 	// PayerAddress is the Storacha Owned address that pays SPs
 	PayerAddress common.Address
+	// PayeeAddress receives this node's Filecoin Pay rail payments. It is
+	// written to the provider registry when the node first registers, and
+	// defaults to OwnerAddress.
+	PayeeAddress common.Address
+	// StorageTermsID selects the FWSS storage terms record a new data set is
+	// created under. Nil creates data sets with the legacy CreateDataSet
+	// payload. An all-zero ID is an explicit choice of record zero and uses
+	// the storage terms payload.
+	StorageTermsID *common.Hash
 	// Piece bounds the size of a single piece this node will accept
 	Piece PieceConfig
 	// Aggregation contains aggregation manager configuration
 	Aggregation AggregationConfig
 	// Gas contains gas fee limit configuration
 	Gas GasConfig
+	// Removal bounds how the removal sweep schedules on-chain piece deletions
+	Removal RemovalConfig
+}
+
+// DefaultRemovalMaxBatchSize is the default for RemovalConfig.MaxBatchSize.
+// It matches the 100 removals Curio drains per processPieceDeletions
+// transaction.
+const DefaultRemovalMaxBatchSize = 100
+
+// RemovalConfig bounds how the removal sweep schedules on-chain piece
+// deletions.
+type RemovalConfig struct {
+	// MaxBatchSize is the most pieces the sweep schedules for deletion in one
+	// schedulePieceDeletions transaction. A data set with more retirable
+	// roots gets several transactions.
+	MaxBatchSize uint
 }
 
 // PieceConfig bounds the size of a single piece this node will accept.

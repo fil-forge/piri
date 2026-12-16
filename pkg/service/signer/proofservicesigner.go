@@ -78,6 +78,27 @@ func (s *proofServiceSigner) SignCreateDataSet(
 	return s.c.SignCreateDataSet(ctx, issuer, dataSet, payee, metadata, all, options...)
 }
 
+// SignCreateDataSetWithStorageTerms sends the same dataset/create command as
+// SignCreateDataSet with the storage terms ID set, so it uses the same grant.
+func (s *proofServiceSigner) SignCreateDataSetWithStorageTerms(
+	ctx context.Context,
+	issuer ucan.Issuer,
+	dataSet *big.Int,
+	payee common.Address,
+	metadata []eip712.MetadataEntry,
+	storageTermsID [32]byte,
+	proofsIn []ucan.Delegation,
+	options ...invocation.Option,
+) (*eip712.AuthSignature, error) {
+	d, err := s.grant(ctx, issuer, sign.DataSetCreate.Command)
+	if err != nil {
+		return nil, err
+	}
+	all := append([]ucan.Delegation{}, proofsIn...)
+	all = append(all, d)
+	return s.c.SignCreateDataSetWithStorageTerms(ctx, issuer, dataSet, payee, metadata, storageTermsID, all, options...)
+}
+
 func (s *proofServiceSigner) SignAddPieces(
 	ctx context.Context,
 	issuer ucan.Issuer,

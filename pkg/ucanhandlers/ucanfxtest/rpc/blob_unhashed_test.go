@@ -47,11 +47,18 @@ func (b unhashedBlob) spec() blob.BlobSpec {
 // and builds the /http/put that would upload it.
 func (s *RPCSuite) allocateUnhashed(t *testing.T, space did.DID, data []byte) unhashedBlob {
 	t.Helper()
+	return s.allocateUnhashedFor(t, space, data, testutil.RandomCID(t))
+}
+
+// allocateUnhashedFor is allocateUnhashed with cause as the task the
+// allocation is made for.
+func (s *RPCSuite) allocateUnhashedFor(t *testing.T, space did.DID, data []byte, cause cid.Cid) unhashedBlob {
+	t.Helper()
 	b := unhashedBlob{
 		space:  space,
 		data:   data,
 		digest: testutil.Must(multihash.Sum(data, multihash.SHA2_256, -1))(t),
-		cause:  testutil.RandomCID(t),
+		cause:  cause,
 	}
 	var proof ucan.Delegation
 	b.alloc, proof = s.newAllocate(t, &blob.AllocateArguments{

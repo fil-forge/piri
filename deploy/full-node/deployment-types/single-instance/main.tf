@@ -53,6 +53,7 @@ module "piri_instance" {
   service_pem_content     = var.service_pem_content
   wallet_hex_content      = var.wallet_hex_content
   operator_email          = var.operator_email
+  payee_address           = var.payee_address
   use_letsencrypt_staging = var.environment != "production" && var.environment != "prod" && var.environment != "forge-prod"
 
   tags = {
