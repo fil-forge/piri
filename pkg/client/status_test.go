@@ -25,7 +25,7 @@ func TestCalculateUpgradeSafety(t *testing.T) {
 				CurrentEpoch:       1100,
 				IsInFaultState:     true,
 			},
-			want: "proof set 7 is in a fault state: challenge window opened at epoch 1000 (next challenge epoch) and closed at epoch 1060 without a proof; current epoch is 1100",
+			want: "proof set 7 is overdue for its next proving period: the challenge window that opened at epoch 1000 (next challenge epoch) closed at epoch 1060, and no later period has been scheduled; current epoch is 1100",
 		},
 		{
 			name: "fault state takes precedence over proving",
@@ -37,7 +37,7 @@ func TestCalculateUpgradeSafety(t *testing.T) {
 				IsInFaultState:     true,
 				IsProving:          true,
 			},
-			want: "proof set 7 is in a fault state: challenge window opened at epoch 1000 (next challenge epoch) and closed at epoch 1060 without a proof; current epoch is 1100",
+			want: "proof set 7 is overdue for its next proving period: the challenge window that opened at epoch 1000 (next challenge epoch) closed at epoch 1060, and no later period has been scheduled; current epoch is 1100",
 		},
 		{
 			name: "active proving blocks upgrade",

@@ -100,6 +100,9 @@ proving_init = 103
 add_roots = 104
 default = 105
 
+[pdp.removal]
+max_batch_size = 37
+
 [ucan]
 proof_set = 77
 insecure_did_resolution = true

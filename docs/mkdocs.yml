@@ -74,6 +74,7 @@ nav:
           - configuration/pdp/index.md
           - piece: configuration/pdp/piece.md
           - gas: configuration/pdp/gas.md
+          - removal: configuration/pdp/removal.md
           - aggregation:
               - configuration/pdp/aggregation/index.md
               - commp: configuration/pdp/aggregation/commp.md

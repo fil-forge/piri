@@ -2,13 +2,10 @@
 
 Aggregation manager configuration.
 
-| Key                                             | Default            | Env                                                  | Dynamic |
-|-------------------------------------------------|--------------------|------------------------------------------------------|---------|
-| `pdp.aggregation.manager.poll_interval`         | `30s`              | `PIRI_PDP_AGGREGATION_MANAGER_POLL_INTERVAL`         | Yes     |
-| `pdp.aggregation.manager.batch_size`            | `10`               | `PIRI_PDP_AGGREGATION_MANAGER_BATCH_SIZE`            | Yes     |
-| `pdp.aggregation.manager.job_queue.workers`     | `runtime.NumCPU()` | `PIRI_PDP_AGGREGATION_MANAGER_JOB_QUEUE_WORKERS`     | No      |
-| `pdp.aggregation.manager.job_queue.retries`     | `50`               | `PIRI_PDP_AGGREGATION_MANAGER_JOB_QUEUE_RETRIES`     | No      |
-| `pdp.aggregation.manager.job_queue.retry_delay` | `10s`              | `PIRI_PDP_AGGREGATION_MANAGER_JOB_QUEUE_RETRY_DELAY` | No      |
+| Key                                     | Default | Env                                          | Dynamic |
+|-----------------------------------------|---------|----------------------------------------------|---------|
+| `pdp.aggregation.manager.poll_interval` | `30s`   | `PIRI_PDP_AGGREGATION_MANAGER_POLL_INTERVAL` | Yes     |
+| `pdp.aggregation.manager.batch_size`    | `10`    | `PIRI_PDP_AGGREGATION_MANAGER_BATCH_SIZE`    | Yes     |
 
 ## Overview
 
@@ -19,7 +16,9 @@ It buffers completed aggregates and submits them to the blockchain in batches.
 
 - Aggregates are buffered as they complete
 - When `poll_interval` elapses OR `batch_size` is reached, the buffer is submitted
-- Submissions are enqueued to a job queue for reliable delivery
+- Each batch is submitted by a `PDPAddRoots` task, which sends one AddRoots
+  transaction and waits for it to confirm. At most three such tasks run at
+  once, and a failed task is retried up to 50 times
 
 **Dynamic Configuration:** Both `poll_interval` and `batch_size` can be changed at runtime using the admin API. 
 Changes take effect immediately.
@@ -31,16 +30,6 @@ The frequency in which the aggregation manager submits roots to the chain.
 
 ### `batch_size`
 The maximum number of roots to submit in a single message.
-
-### `job_queue.workers`
-The number of workers spawned by the manager controlling the number of roots that may be submitted in parallel.
-
-### `job_queue.retries`
-The number of times to retry submitting a root before the operation is considered failed.
-
-### `job_queue.retry_delay`
-
-The duration to wait between successive failures.
 
 ## Gas Usage
 
@@ -88,9 +77,4 @@ By batching multiple roots into a single transaction, you amortize fixed costs a
 [pdp.aggregation.manager]
 poll_interval = "30s"
 batch_size = 10
-
-[pdp.aggregation.manager.job_queue]
-workers = 3
-retries = 50
-retry_delay = "1m"
 ```
