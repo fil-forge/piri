@@ -52,6 +52,7 @@ type fakeSource struct {
 	lastErr          error
 	pool             harmonyquery.PoolStat
 	proofCacheOldest time.Duration
+	removals         pendingRemovals
 	worker           common.Address
 	balance          *big.Int
 }
@@ -62,6 +63,10 @@ func (f *fakeSource) workerBalance(context.Context) (common.Address, *big.Int, b
 
 func (f *fakeSource) oldestPendingProofCache(context.Context) (time.Duration, error) {
 	return f.proofCacheOldest, nil
+}
+
+func (f *fakeSource) pendingRemovals(context.Context) (pendingRemovals, error) {
+	return f.removals, nil
 }
 
 func (f *fakeSource) poolStat() harmonyquery.PoolStat {
@@ -486,6 +491,43 @@ func TestProofCacheGauge_ReportsHowLongTheOldestPieceHasWaited(t *testing.T) {
 	reader := startTestMetrics(t, &chainHead{}, &fakeSource{proofCacheOldest: 90 * time.Second})
 
 	require.Equal(t, 90.0, floatGauges(t, reader)["piri_pdp_proof_cache_pending_oldest_seconds"])
+}
+
+func TestPendingRemovalsGauges(t *testing.T) {
+	reader := startTestMetrics(t, &chainHead{}, &fakeSource{removals: pendingRemovals{Count: 410, Oldest: 90 * time.Second}})
+
+	got := map[string]float64{
+		"piri_pdp_pending_piece_removals":                float64(gauges(t, reader)["piri_pdp_pending_piece_removals"][""]),
+		"piri_pdp_pending_piece_removals_oldest_seconds": floatGauges(t, reader)["piri_pdp_pending_piece_removals_oldest_seconds"],
+	}
+	require.Equal(t, map[string]float64{
+		"piri_pdp_pending_piece_removals":                410,
+		"piri_pdp_pending_piece_removals_oldest_seconds": 90,
+	}, got)
+}
+
+func TestDBMetricsSource_ReportsThePendingRemovalBacklog(t *testing.T) {
+	db := testutil.NewHarmonyDB(t)
+	ctx := context.Background()
+	_, err := db.Exec(ctx, `
+		INSERT INTO pdp_pending_piece_removals (digest, requested_at)
+		VALUES ('\x01', now() - interval '3 hours'), ('\x02', now() - interval '1 hour')
+	`)
+	require.NoError(t, err)
+
+	got, err := newDBMetricsSource(db, "any-service", "any-host", fakeVerifier{}).pendingRemovals(ctx)
+	require.NoError(t, err)
+
+	require.Equal(t, pendingRemovals{Count: 2, Oldest: 3 * time.Hour}, pendingRemovals{Count: got.Count, Oldest: got.Oldest.Round(time.Hour)})
+}
+
+func TestDBMetricsSource_ReportsNoBacklogWhenNoRemovalWaits(t *testing.T) {
+	db := testutil.NewHarmonyDB(t)
+
+	got, err := newDBMetricsSource(db, "any-service", "any-host", fakeVerifier{}).pendingRemovals(context.Background())
+	require.NoError(t, err)
+
+	require.Equal(t, pendingRemovals{}, got)
 }
 
 // parkPendingProofCaches parks a piece above the cache threshold waiting for

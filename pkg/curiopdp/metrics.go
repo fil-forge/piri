@@ -128,6 +128,10 @@ type pdpMetricsSource interface {
 	// oldestPendingProofCache returns how long the oldest piece still waiting
 	// for its proof cache layer has been parked, zero when none waits.
 	oldestPendingProofCache(ctx context.Context) (time.Duration, error)
+	// pendingRemovals returns how many released blobs wait in
+	// pdp_pending_piece_removals and how long ago the oldest was requested,
+	// zero when none waits.
+	pendingRemovals(ctx context.Context) (pendingRemovals, error)
 	// workerBalance returns the eth_keys pdp key, which pays the gas of every
 	// PDP message, and its balance in attoFIL; ok is false when eth_keys does
 	// not hold exactly one pdp key.
@@ -261,6 +265,24 @@ func (s *dbMetricsSource) oldestPendingProofCache(ctx context.Context) (time.Dur
 		return 0, nil
 	}
 	return time.Duration(ages[0] * float64(time.Second)), nil
+}
+
+// pendingRemovals is the removal sweep's backlog.
+type pendingRemovals struct {
+	Count  int64
+	Oldest time.Duration
+}
+
+func (s *dbMetricsSource) pendingRemovals(ctx context.Context) (pendingRemovals, error) {
+	var count int64
+	var oldestSeconds float64
+	if err := s.db.QueryRow(ctx, `
+		SELECT count(*),
+		       coalesce(extract(epoch FROM now() - min(requested_at)), 0)::double precision
+		FROM pdp_pending_piece_removals`).Scan(&count, &oldestSeconds); err != nil {
+		return pendingRemovals{}, fmt.Errorf("reading pending piece removals: %w", err)
+	}
+	return pendingRemovals{Count: count, Oldest: time.Duration(oldestSeconds * float64(time.Second))}, nil
 }
 
 func (s *dbMetricsSource) lastTaskSuccesses(ctx context.Context) (map[string]time.Time, error) {
@@ -478,6 +500,23 @@ func startPDPMetrics(ctx context.Context, meter metric.Meter, head *chainHead, s
 		return fmt.Errorf("create proof cache pending gauge: %w", err)
 	}
 
+	removalsPending, err := meter.Int64ObservableGauge(
+		"piri_pdp_pending_piece_removals",
+		metric.WithDescription("Released blobs whose removal has not finished (pdp_pending_piece_removals). Their bytes stay stored until the pipeline lets go of them and, for a blob proven on chain, its root is removed, which waits until every blob in the root is released"),
+		metric.WithUnit("{blob}"),
+	)
+	if err != nil {
+		return fmt.Errorf("create pending removals gauge: %w", err)
+	}
+	removalsOldest, err := meter.Float64ObservableGauge(
+		"piri_pdp_pending_piece_removals_oldest_seconds",
+		metric.WithDescription("How long ago the oldest blob still in pdp_pending_piece_removals was released; 0 when none waits"),
+		metric.WithUnit("s"),
+	)
+	if err != nil {
+		return fmt.Errorf("create oldest pending removal gauge: %w", err)
+	}
+
 	reg, err := meter.RegisterCallback(
 		func(ctx context.Context, o metric.Observer) error {
 			if epoch, ts, ok := head.load(); ok {
@@ -555,6 +594,16 @@ func startPDPMetrics(ctx context.Context, meter metric.Meter, head *chainHead, s
 				o.ObserveFloat64(proofCacheOldest, oldest.Seconds())
 			}
 
+			qctx, cancel = context.WithTimeout(ctx, metricsQueryTimeout)
+			removals, err := src.pendingRemovals(qctx)
+			cancel()
+			if err != nil {
+				log.Warnw("measuring the piece removal backlog", "error", err)
+			} else {
+				o.ObserveInt64(removalsPending, removals.Count)
+				o.ObserveFloat64(removalsOldest, removals.Oldest.Seconds())
+			}
+
 			// lastTaskSuccesses times out each of its queries itself.
 			if last, err := src.lastTaskSuccesses(ctx); err != nil {
 				log.Warnw("measuring PDP task history", "error", err)
@@ -585,6 +634,8 @@ func startPDPMetrics(ctx context.Context, meter metric.Meter, head *chainHead, s
 		poolAcquireWaitSeconds,
 		poolAcquiresCancelled,
 		proofCacheOldest,
+		removalsPending,
+		removalsOldest,
 	)
 	if err != nil {
 		return fmt.Errorf("register PDP metrics callback: %w", err)
