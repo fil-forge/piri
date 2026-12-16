@@ -72,6 +72,8 @@ for example alerts.
 | <nobr>`piri_pdp_proofset_deletion_drain_queued_timestamp_seconds`</nobr> | Gauge | s | Unix time the proof set was queued to drain its scheduled piece removals; absent when none is queued. PDPVerifier 3.5.0 rejects `nextProvingPeriod` until the drain finishes |
 | <nobr>`piri_pdp_proofset_untracked_add_pieces_confirmed_epoch`</nobr> | Gauge | epoch | Epoch the proof set's oldest successful `addPieces` transaction whose pieces Curio has not recorded was confirmed at; absent when there is none. A set waiting on it never starts proving |
 | <nobr>`piri_pdp_proof_cache_pending_oldest_seconds`</nobr> | Gauge | s | How long ago the oldest parked piece above 32 MiB padded that still has no proof cache layer, which Curio needs to prove it, was parked; 0 when none waits |
+| <nobr>`piri_pdp_pending_piece_removals`</nobr> | Gauge | {blob} | Released blobs whose removal has not finished; their bytes stay stored until it does |
+| <nobr>`piri_pdp_pending_piece_removals_oldest_seconds`</nobr> | Gauge | s | How long ago the oldest blob still waiting for its removal was released; 0 when none waits |
 | <nobr>`piri_pdp_task_last_success_timestamp_seconds`</nobr>  | Gauge | s     | Unix time a PDP task last finished a run on the node without a retryable error; for `PDPv0_Prove` this is not "last proof landed" |
 
 **Labels:**

@@ -4,13 +4,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"time"
 
-	"github.com/ethereum/go-ethereum/common"
 	"github.com/filecoin-project/curio/harmony/harmonydb"
 	"github.com/multiformats/go-multihash"
 	"github.com/yugabyte/pgx/v5"
 
+	appconfig "github.com/fil-forge/piri/pkg/config/app"
 	"github.com/fil-forge/piri/pkg/database/harmonytx"
 	"github.com/fil-forge/piri/pkg/store"
 )
@@ -62,12 +64,14 @@ func (p *PDPService) RemovePiece(ctx context.Context, blob multihash.Multihash) 
 //     Staged-but-unconfirmed piece adds park the removal until the chain
 //     watcher settles them.
 //  4. A blob whose piece is live on-chain rides the root lifecycle: roots
-//     whose every sub-piece is pending removal are retired via RemoveRoot
-//     (schedulePieceDeletions stamps rm_message_hash); the NextProvingPeriod
-//     task then either confirms the deletion (removed=TRUE) or clears the
-//     stamp on a failed transaction, which reschedules it here. Roots with
-//     any live sub-piece keep being proven — and the pending blob's bytes
-//     retained — until the whole root is retirable.
+//     whose every sub-piece is pending removal are retired, a data set's
+//     roots together in schedulePieceDeletions transactions that stamp
+//     rm_message_hash (see scheduleRootRetirements for when they go and how
+//     they are split). Curio then either confirms the deletion
+//     (removed=TRUE) or clears the stamp on a failed transaction, which
+//     reschedules it here.
+//     Roots with any live sub-piece keep being proven — and the pending
+//     blob's bytes retained — until the whole root is retirable.
 //  5. Once nothing on-chain or in-pipeline references the piece, the blob
 //     is finalized: bookkeeping rows (data-set pieces, piece refs, parked
 //     pieces, commp mapping) are deleted and the bytes are released. Claims
@@ -77,12 +81,12 @@ func (p *PDPService) RemovePiece(ctx context.Context, blob multihash.Multihash) 
 //
 // Each sweep is incremental and safe to run repeatedly.
 func (p *PDPService) ProcessPendingRemovals(ctx context.Context) error {
-	return p.processPendingRemovals(ctx, p.RemoveRoot)
+	return p.processPendingRemovals(ctx, p.removalChain())
 }
 
-// processPendingRemovals implements ProcessPendingRemovals with the on-chain
-// root removal injected so tests can exercise the sweep without contracts.
-func (p *PDPService) processPendingRemovals(ctx context.Context, removeRoot func(context.Context, uint64, uint64) (common.Hash, error)) error {
+// processPendingRemovals implements ProcessPendingRemovals with the chain
+// injected so tests can exercise the sweep without contracts.
+func (p *PDPService) processPendingRemovals(ctx context.Context, chain removalChain) error {
 	var pending []struct {
 		Blob []byte `db:"digest"`
 	}
@@ -227,6 +231,7 @@ func (p *PDPService) processPendingRemovals(ctx context.Context, removeRoot func
 	}
 
 	// Retire roots whose every live sub-piece belongs to a pending removal.
+	retirable := make(map[int64][]int64)
 	for k, subs := range pendingSubs {
 		var total int
 		if err := p.db.QueryRow(ctx, `
@@ -239,15 +244,72 @@ func (p *PDPService) processPendingRemovals(ctx context.Context, removeRoot func
 		if len(subs) < total {
 			continue // root still has live sub-pieces; keep proving it
 		}
-		txHash, err := removeRoot(ctx, uint64(k.dataSet), uint64(k.pieceID))
-		if err != nil {
-			errs = errors.Join(errs, fmt.Errorf("removing piece %d from data set %d: %w", k.pieceID, k.dataSet, err))
-			continue
+		retirable[k.dataSet] = append(retirable[k.dataSet], k.pieceID)
+	}
+	if len(retirable) == 0 {
+		return errs
+	}
+	head, err := chain.head(ctx)
+	if err != nil {
+		return errors.Join(errs, fmt.Errorf("getting chain head: %w", err))
+	}
+	for _, dataSet := range slices.Sorted(maps.Keys(retirable)) {
+		if err := p.scheduleRootRetirements(ctx, chain.send, head, dataSet, retirable[dataSet]); err != nil {
+			errs = errors.Join(errs, err)
 		}
-		log.Infow("scheduled on-chain piece deletion",
-			"dataSet", k.dataSet, "pieceID", k.pieceID, "tx", txHash)
 	}
 	return errs
+}
+
+// scheduleRootRetirements schedules the deletion of a data set's retirable
+// roots, lowest piece ID first, in schedulePieceDeletions transactions of at
+// most RemovalConfig.MaxBatchSize pieces each.
+//
+// PDPVerifier refuses nextProvingPeriod while deletions are queued, and
+// Curio drains the queue only after the challenge window closes. Curio marks
+// drained rows removed before it sends nextProvingPeriod, so nothing is
+// scheduled for a data set between the close of its challenge window and the
+// scheduling of its next proving period: a batch sent in that gap would
+// block nextProvingPeriod again. The test is the one Curio uses to pick data
+// sets for nextProvingPeriod. Roots held back wait for a later sweep, with
+// their blobs' bytes still stored.
+func (p *PDPService) scheduleRootRetirements(ctx context.Context, send sendPieceDeletionsFunc, head int64, dataSet int64, pieceIDs []int64) error {
+	var proveAt, challengeWindow *int64
+	if err := p.db.QueryRow(ctx, `
+		SELECT prove_at_epoch, challenge_window FROM pdp_data_sets WHERE id = $1
+	`, dataSet).Scan(&proveAt, &challengeWindow); err != nil {
+		return fmt.Errorf("reading proving schedule of data set %d: %w", dataSet, err)
+	}
+	if proveAt == nil || challengeWindow == nil || *proveAt+*challengeWindow <= head {
+		log.Infow("holding piece deletions until the data set's next proving period is scheduled",
+			"dataSet", dataSet, "head", head, "proveAtEpoch", proveAt, "challengeWindow", challengeWindow, "waiting", len(pieceIDs))
+		return nil
+	}
+
+	slices.Sort(pieceIDs)
+	for batch := range slices.Chunk(pieceIDs, p.removalMaxBatchSize()) {
+		ids := make([]uint64, len(batch))
+		for i, id := range batch {
+			ids[i] = uint64(id)
+		}
+		txHash, err := p.schedulePieceDeletions(ctx, send, uint64(dataSet), ids)
+		if err != nil {
+			// The roots not sent stay unstamped, and the next sweep retries
+			// them.
+			return fmt.Errorf("scheduling deletion of %d pieces from data set %d: %w", len(ids), dataSet, err)
+		}
+		log.Infow("scheduled on-chain piece deletions", "dataSet", dataSet, "pieces", len(ids), "tx", txHash)
+	}
+	return nil
+}
+
+// removalMaxBatchSize returns RemovalConfig.MaxBatchSize, or its default
+// when the service was built without one.
+func (p *PDPService) removalMaxBatchSize() int {
+	if p.cfg.Removal.MaxBatchSize == 0 {
+		return appconfig.DefaultRemovalMaxBatchSize
+	}
+	return int(p.cfg.Removal.MaxBatchSize)
 }
 
 // blobHasClaims reports whether any space holds an acceptance or allocation

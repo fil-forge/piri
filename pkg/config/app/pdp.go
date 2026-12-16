@@ -54,6 +54,22 @@ type PDPServiceConfig struct {
 	Aggregation AggregationConfig
 	// Gas contains gas fee limit configuration
 	Gas GasConfig
+	// Removal bounds how the removal sweep schedules on-chain piece deletions
+	Removal RemovalConfig
+}
+
+// DefaultRemovalMaxBatchSize is the default for RemovalConfig.MaxBatchSize.
+// It matches the 100 removals Curio drains per processPieceDeletions
+// transaction.
+const DefaultRemovalMaxBatchSize = 100
+
+// RemovalConfig bounds how the removal sweep schedules on-chain piece
+// deletions.
+type RemovalConfig struct {
+	// MaxBatchSize is the most pieces the sweep schedules for deletion in one
+	// schedulePieceDeletions transaction. A data set with more retirable
+	// roots gets several transactions.
+	MaxBatchSize uint
 }
 
 // PieceConfig bounds the size of a single piece this node will accept.

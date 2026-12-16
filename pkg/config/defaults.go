@@ -6,6 +6,7 @@ import (
 
 	"github.com/spf13/viper"
 
+	"github.com/fil-forge/piri/pkg/config/app"
 	"github.com/fil-forge/piri/pkg/pdp/aggregation/aggregator"
 	"github.com/fil-forge/piri/pkg/pdp/aggregation/commp"
 	"github.com/fil-forge/piri/pkg/pdp/piecesize"
@@ -70,8 +71,15 @@ const (
 	GasRetryWait           Key = "pdp.gas.retry_wait"
 )
 
+// PDP piece removal
+const (
+	RemovalMaxBatchSize Key = "pdp.removal.max_batch_size"
+)
+
 var defaultValues = map[Key]any{
 	PieceMaxPaddedSize: piecesize.DefaultMaxPaddedSize,
+
+	RemovalMaxBatchSize: app.DefaultRemovalMaxBatchSize,
 
 	CommPJobQueueWorkers:    runtime.NumCPU(),
 	CommPJobQueueRetries:    50,

@@ -50,13 +50,13 @@ func TestSchedulePieceDeletionsCallIsSignedByThePayer(t *testing.T) {
 		},
 	}
 
-	data, err := svc.schedulePieceDeletionsCall(t.Context(), 3, 5)
+	data, err := svc.schedulePieceDeletionsCall(t.Context(), 3, []uint64{5, 9})
 	require.NoError(t, err)
 
 	got := decodeRemovalCall(t, data, chainID, serviceAddr, clientDataSetID)
 	require.Equal(t, removalCall{
 		SetID:    big.NewInt(3),
-		PieceIDs: []*big.Int{big.NewInt(5)},
+		PieceIDs: []*big.Int{big.NewInt(5), big.NewInt(9)},
 		Signer:   crypto.PubkeyToAddress(payerKey.PublicKey),
 	}, got)
 }

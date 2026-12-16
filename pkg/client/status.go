@@ -62,11 +62,13 @@ func GetNodeStatus(ctx context.Context) (*NodeStatus, error) {
 // human-readable reason naming the condition that blocks the upgrade. The
 // reason does not carry a "not safe" prefix; callers add their own framing.
 func calculateUpgradeSafety(psState *types.ProofSetState) string {
-	// If in fault state, we cannot update
+	// IsInFaultState means the challenge window Curio last scheduled has
+	// closed and no later proving period has been scheduled. It says nothing
+	// about whether a proof landed in that window.
 	// TODO/REVIEW: I don't know if we want to allow updates to nodes in fault.
 	if psState.IsInFaultState {
 		return fmt.Sprintf(
-			"proof set %d is in a fault state: challenge window opened at epoch %d (next challenge epoch) and closed at epoch %d without a proof; current epoch is %d",
+			"proof set %d is overdue for its next proving period: the challenge window that opened at epoch %d (next challenge epoch) closed at epoch %d, and no later period has been scheduled; current epoch is %d",
 			psState.ID,
 			psState.NextChallengeEpoch,
 			psState.NextChallengeEpoch+psState.ChallengeWindow,

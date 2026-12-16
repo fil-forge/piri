@@ -81,6 +81,10 @@ Maximum piece size. Bounds how large a blob this node accepts, and how much memo
 
 Gas fee limit configuration. Set per-message-type maximums to defer on-chain messages during congestion.
 
+### [removal](removal.md)
+
+On-chain removal of released blobs. Sets how many roots go in one `schedulePieceDeletions` transaction.
+
 ### [aggregation](aggregation/index.md)
 
 Aggregation system configuration.
