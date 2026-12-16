@@ -158,6 +158,8 @@ for an example alert.
 | <nobr>`piri_pdp_commp_due_blobs_oldest_seconds`</nobr>    | Gauge     | s     | How long the oldest unclaimed blob has been past the delay   |
 | <nobr>`piri_pdp_pipeline_cancelled`</nobr>                | Counter   | count | Pipeline rows the removal sweep cancelled before aggregation |
 | <nobr>`piri_pdp_pipeline_cancelled_age_seconds`</nobr>    | Histogram | s     | Age of a cancelled row since the blob's acceptance; buckets at 1m, 5m, 15m, 30m, 1h, 2h, 6h, 1d and 7d |
+| <nobr>`piri_pdp_pending_removal_retained_bytes`</nobr>    | Gauge     | bytes | Padded bytes of blobs pending removal still stored and proven because their aggregate root holds a live sub-piece, as of the last removal sweep; each sub-piece counted once. It holds its last value between sweeps; across processes sharing one database, aggregate with `max`, not `sum` |
+| <nobr>`piri_pdp_root_deletions_scheduled`</nobr>          | Counter   | count | On-chain deletions scheduled for aggregate roots whose every sub-piece was released; a failed deletion is scheduled, and counted, again |
 | <nobr>`piri_pdp_aggregated_blobs`</nobr>                  | Gauge     | count | Blobs folded into an aggregate whose root has not been added on chain |
 | <nobr>`piri_pdp_aggregated_blobs_oldest_seconds`</nobr>   | Gauge     | s     | How long ago the oldest of those blobs was folded into its aggregate; 0 when there are none |
 
