@@ -5,7 +5,7 @@ CommP (Piece Commitment) configuration.
 | Key | Default | Env | Dynamic |
 |-----|---------|-----|---------|
 | `pdp.aggregation.commp.delay` | `1h` | `PIRI_PDP_AGGREGATION_COMMP_DELAY` | Yes |
-| `pdp.aggregation.commp.max_tasks` | `0` (half the CPU quota, 3 cores per task) | `PIRI_PDP_AGGREGATION_COMMP_MAX_TASKS` | No |
+| `pdp.aggregation.commp.max_tasks` | `0` (three quarters of the CPU quota, 3 cores per task) | `PIRI_PDP_AGGREGATION_COMMP_MAX_TASKS` | No |
 | `pdp.aggregation.commp.job_queue.workers` | `runtime.NumCPU()` | `PIRI_PDP_AGGREGATION_COMMP_JOB_QUEUE_WORKERS` | No |
 | `pdp.aggregation.commp.job_queue.retries` | `50` | `PIRI_PDP_AGGREGATION_COMMP_JOB_QUEUE_RETRIES` | No |
 | `pdp.aggregation.commp.job_queue.retry_delay` | `10s` | `PIRI_PDP_AGGREGATION_COMMP_JOB_QUEUE_RETRY_DELAY` | No |
@@ -43,14 +43,15 @@ cancelled blob was, which is the node's own measure of what a given delay would 
 ### `max_tasks`
 
 How many CommP calculations the node runs at once. The default, `0`, sizes it at each start from the CPU
-quota of the process: CommP gets half of it, at three cores per calculation, and at least one task runs.
+quota of the process: CommP gets three quarters of it, at three cores per calculation, and at least one task runs.
+The last quarter is for request handling and garbage collection, and keeps the container below its CPU limit.
 
 | CPU quota | Default `max_tasks` |
 |-----------|---------------------|
-| 1 to 11   | 1                   |
-| 16        | 2                   |
-| 32        | 5                   |
-| 64        | 10                  |
+| 1 to 7    | 1                   |
+| 16        | 4                   |
+| 32        | 8                   |
+| 64        | 16                  |
 
 The quota is Go's `GOMAXPROCS`, which follows a container's CPU limit (Docker's `cpus`, a Kubernetes CPU
 limit) and otherwise counts every core of the host. Piri logs the value in force at startup

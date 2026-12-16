@@ -9,9 +9,12 @@ package commp
 const CoresPerTask = 3
 
 // MaxTasks is how many commP tasks a node runs at once. A configured value
-// above zero wins. Otherwise commP gets half of the CPUs the process may use,
-// so request handling keeps the other half, with at least one task so commP
-// always makes progress.
+// above zero wins. Otherwise commP gets three quarters of the CPUs the
+// process may use, with at least one task so commP always makes progress.
+// Request handling keeps the last quarter: on prod it needed under 3 CPUs at
+// peak upload rate, and the rest covers garbage collection and keeps the
+// container below its CPU limit, where the kernel would throttle every
+// goroutine, request handlers included.
 //
 // procs is the CPU quota of the process, as runtime.GOMAXPROCS(0) reports it:
 // since Go 1.25 it follows a container's CFS quota, where runtime.NumCPU()
@@ -20,5 +23,5 @@ func MaxTasks(configured uint, procs int) int {
 	if configured > 0 {
 		return int(configured)
 	}
-	return max(1, procs/2/CoresPerTask)
+	return max(1, procs*3/4/CoresPerTask)
 }
