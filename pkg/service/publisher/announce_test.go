@@ -69,7 +69,7 @@ func TestPublishClaimedTracesTheAnnounce(t *testing.T) {
 				children = append(children, sp.Name())
 			}
 		}
-		require.Equal(t, []string{"HTTP PUT"}, children)
+		require.Equal(t, []string{"PUT"}, children)
 	})
 
 	// The head CID is unique per batch, so it stays out of span attributes.
