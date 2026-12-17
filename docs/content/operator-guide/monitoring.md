@@ -78,8 +78,9 @@ Piri emits OpenTelemetry metrics and traces for detailed observability.
 | `ipni_pending_adverts` | IPNI advertisements queued and not yet published |
 | `ipni_pending_adverts_oldest_seconds` | Age of the oldest queued advertisement |
 | `piri_pdp_commp_held_blobs` | Accepted blobs waiting out the CommP delay |
-| `piri_pdp_commp_due_blobs` | Blobs past the delay that no CommP task has picked up (should stay near zero) |
+| `piri_pdp_commp_due_blobs` | Blobs past the delay that no CommP task has picked up (near zero outside upload bursts) |
 | `piri_pdp_commp_due_blobs_oldest_seconds` | How long the oldest of those has waited |
+| `piri_pdp_commp_claimed_blobs_oldest_seconds` | How long the oldest blob with a running or waiting CommP task has been past the delay (drains after an upload burst) |
 | `piri_pdp_pipeline_cancelled` | Blobs removed before aggregation, by whether their CommP had been computed |
 | `piri_pdp_aggregated_blobs` | Blobs aggregated but not yet added on chain |
 | `piri_pdp_aggregated_blobs_oldest_seconds` | How long ago the oldest of those was aggregated (should stay under about 5 minutes) |
@@ -351,6 +352,17 @@ is past the delay the task engine claims it within a poll, so
 that keeps growing, or an oldest age of minutes, means claims have stopped:
 the task engine is down, or every poll finds other work first.
 
+Claimed blobs are the CommP tasks themselves: `piri_pdp_commp_claimed_blobs`
+counts those running or waiting for one of the
+[`max_tasks`](../configuration/pdp/aggregation/commp.md#max_tasks) slots
+(`piri_pdp_commp_max_tasks`). While the slots keep up,
+`piri_pdp_commp_claimed_blobs_oldest_seconds` stays around one CommP's
+duration. Once every slot is busy the engine stops claiming, so during an
+upload burst larger than the cap both the claimed and the due ages climb, and
+they fall again after the burst. An age that keeps growing after the burst
+means the cap is below the node's ingest rate; raise `max_tasks` or the
+container's CPU limit.
+
 At the other end, a folded aggregate waits for a `PDPAddRoots` task to add its
 root on chain. A full batch of
 [`pdp.aggregation.manager.batch_size`](../configuration/pdp/aggregation/manager.md#batch_size)
@@ -381,6 +393,9 @@ or at startup with `PIRI_PDP_AGGREGATION_MANAGER_BATCH_SIZE`.
 | `piri_pdp_commp_held_blobs` | count | | Accepted blobs still inside the CommP delay |
 | `piri_pdp_commp_due_blobs` | count | | Accepted blobs past the delay with no CommP task yet |
 | `piri_pdp_commp_due_blobs_oldest_seconds` | seconds | | How long the oldest of those has been past the delay |
+| `piri_pdp_commp_claimed_blobs` | count | | Blobs whose CommP task is running or waiting for a slot |
+| `piri_pdp_commp_claimed_blobs_oldest_seconds` | seconds | | How long the oldest of those has been past the delay |
+| `piri_pdp_commp_max_tasks` | count | | CommP tasks the node runs at once |
 | `piri_pdp_pipeline_cancelled` | count | `stage` | Blobs released before aggregation. `before_commp` ones cost no CommP and no on-chain root; `after_commp` ones had their CommP computed and piece parked, and finalization cleans that up |
 | `piri_pdp_pipeline_cancelled_age_seconds` | seconds | `stage` | Age of each cancelled blob since acceptance. The share of `before_commp` cancellations under the delay is what the delay is saving; the histogram's shape says whether a shorter or longer delay would save more |
 | `piri_pdp_aggregated_blobs` | count | | Blobs folded into an aggregate whose root has not been added on chain |
@@ -388,8 +403,9 @@ or at startup with `PIRI_PDP_AGGREGATION_MANAGER_BATCH_SIZE`.
 
 ```promql
 # CommP claims stalled: a blob has been past the delay for 10 minutes without a
-# CommP task claiming it. The engine claims due blobs on each poll (seconds),
-# so this is the task engine down or saturated, not a slow CommP.
+# CommP task claiming it. The engine claims due blobs on each poll (seconds)
+# while a CommP slot is free, so this is the task engine down or saturated, or
+# CommP running at its max_tasks cap for 10 minutes.
 max by (node) (piri_pdp_commp_due_blobs_oldest_seconds{job="forge/piri"}) > 600
 
 # AddRoots stalled or falling behind: a blob was aggregated 10 minutes ago and

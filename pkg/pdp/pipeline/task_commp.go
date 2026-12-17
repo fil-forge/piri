@@ -12,6 +12,7 @@ import (
 	"github.com/filecoin-project/curio/harmony/taskhelp"
 	"github.com/multiformats/go-multihash"
 
+	"github.com/fil-forge/piri/pkg/config/app"
 	"github.com/fil-forge/piri/pkg/pdp/aggregation/commp"
 	"github.com/fil-forge/piri/pkg/pdp/promise"
 	"github.com/fil-forge/piri/pkg/pdp/types"
@@ -44,17 +45,25 @@ const boredClaimLimit = 256
 // a row whose blob has a removal pending is not claimed either: the sweep
 // decides whether to cancel the row or, if a racing accept revived the blob,
 // to drop the removal and leave the row to be claimed.
+//
+// At most maxTasks run at once on a node, sized from the process's CPU quota
+// (see commp.MaxTasks) so a burst of due blobs leaves CPU for request
+// handling.
 type CommPTask struct {
-	db     *harmonydb.DB
-	api    types.PieceAPI
-	agg    *AggregateTask
-	policy commp.Policy
+	db       *harmonydb.DB
+	api      types.PieceAPI
+	agg      *AggregateTask
+	policy   commp.Policy
+	maxTasks int
 
 	add promise.Promise[harmonytask.AddTaskFunc]
 }
 
-func NewCommPTask(db *harmonydb.DB, api types.PieceAPI, agg *AggregateTask, policy commp.Policy) *CommPTask {
-	return &CommPTask{db: db, api: api, agg: agg, policy: policy}
+func NewCommPTask(db *harmonydb.DB, api types.PieceAPI, agg *AggregateTask, policy commp.Policy, cfg app.CommpConfig) *CommPTask {
+	procs := runtime.GOMAXPROCS(0)
+	maxTasks := commp.MaxTasks(cfg.MaxTasks, procs)
+	log.Infow("commp task concurrency", "max_tasks", maxTasks, "configured_max_tasks", cfg.MaxTasks, "gomaxprocs", procs)
+	return &CommPTask{db: db, api: api, agg: agg, policy: policy, maxTasks: maxTasks}
 }
 
 // delaySeconds is the current delay as the seconds argument of the claim
@@ -143,7 +152,7 @@ func (t *CommPTask) CanAccept(ids []harmonytask.TaskID, engine *harmonytask.Task
 
 func (t *CommPTask) TypeDetails() harmonytask.TaskTypeDetails {
 	return harmonytask.TaskTypeDetails{
-		Max:  taskhelp.Max(runtime.NumCPU()),
+		Max:  taskhelp.Max(t.maxTasks),
 		Name: CommPTaskName,
 		Cost: resources.Resources{
 			Cpu: 1,

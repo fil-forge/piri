@@ -158,6 +158,9 @@ for an example alert.
 | <nobr>`piri_pdp_commp_held_blobs`</nobr>                  | Gauge     | count | Accepted blobs waiting out the CommP delay                   |
 | <nobr>`piri_pdp_commp_due_blobs`</nobr>                   | Gauge     | count | Accepted blobs past the delay that no CommP task has claimed yet |
 | <nobr>`piri_pdp_commp_due_blobs_oldest_seconds`</nobr>    | Gauge     | s     | How long the oldest unclaimed blob has been past the delay   |
+| <nobr>`piri_pdp_commp_claimed_blobs`</nobr>               | Gauge     | count | Blobs whose CommP task is running or waiting for a slot      |
+| <nobr>`piri_pdp_commp_claimed_blobs_oldest_seconds`</nobr> | Gauge    | s     | How long the oldest of those has been past the delay         |
+| <nobr>`piri_pdp_commp_max_tasks`</nobr>                   | Gauge     | count | How many CommP tasks the node runs at once ([`max_tasks`](../configuration/pdp/aggregation/commp.md#max_tasks)) |
 | <nobr>`piri_pdp_pipeline_cancelled`</nobr>                | Counter   | count | Pipeline rows the removal sweep cancelled before aggregation |
 | <nobr>`piri_pdp_pipeline_cancelled_age_seconds`</nobr>    | Histogram | s     | Age of a cancelled row since the blob's acceptance; buckets at 1m, 5m, 15m, 30m, 1h, 2h, 6h, 1d and 7d |
 | <nobr>`piri_pdp_aggregated_blobs`</nobr>                  | Gauge     | count | Blobs folded into an aggregate whose root has not been added on chain |
