@@ -21,7 +21,7 @@ require (
 	github.com/filecoin-project/go-commp-utils/nonffi v0.0.0-20240802040721-2a04ffc8ffe8
 	github.com/filecoin-project/go-commp-utils/v2 v2.1.0
 	github.com/filecoin-project/go-data-segment v0.0.1
-	github.com/filecoin-project/go-fil-commcid v0.3.1
+	github.com/filecoin-project/go-fil-commcid v0.4.1
 	github.com/filecoin-project/go-fil-commp-hashhash v0.5.0
 	github.com/filecoin-project/go-jsonrpc v0.10.3
 	github.com/filecoin-project/go-state-types v0.19.1
@@ -125,7 +125,7 @@ require (
 	github.com/elastic/gosigar v0.14.4 // indirect
 	github.com/ethereum/c-kzg-4844/v2 v2.1.8 // indirect
 	github.com/felixge/httpsnoop v1.1.0 // indirect
-	github.com/filecoin-project/filecoin-ffi v1.37.0 // indirect
+	github.com/filecoin-project/filecoin-ffi v1.39.0 // indirect
 	github.com/filecoin-project/go-amt-ipld/v2 v2.2.0 // indirect
 	github.com/filecoin-project/go-amt-ipld/v3 v3.1.1 // indirect
 	github.com/filecoin-project/go-amt-ipld/v4 v4.4.0 // indirect
@@ -331,4 +331,4 @@ require (
 
 replace google.golang.org/genproto => google.golang.org/genproto v0.0.0-20240617180043-68d350f18fd4
 
-replace github.com/filecoin-project/curio => github.com/fil-forge/curio v1.29.5-0.20261215150215-3fbf268b2243
+replace github.com/filecoin-project/curio => github.com/fil-forge/curio v1.29.5-0.20261217160157-2e23ef95ba54
