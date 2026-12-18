@@ -1103,8 +1103,8 @@ github.com/ipld/go-ipld-prime/storage/bsadapter v0.0.0-20250821084354-a425e60cd7
 github.com/ipld/go-ipld-prime/storage/bsadapter v0.0.0-20250821084354-a425e60cd714/go.mod h1:ZEUdra3CoqRVRYgAX/jAJO9aZGz6SKtKEG628fHHktY=
 github.com/ipld/go-trustless-utils v0.8.0 h1:/rlmYkNVInu1DaWmCF1/NfpEMEaCo/EFNX2ndvSdQL0=
 github.com/ipld/go-trustless-utils v0.8.0/go.mod h1:xT4Ioui+/ZTcvAWbo23px7+yaaJvxPyRHPoYu+d0biE=
-github.com/ipni/go-libipni v0.10.0 h1:gNcdvhcaEpjcefnrSImDrvO/m4s4USInMNbKGqL8mnY=
-github.com/ipni/go-libipni v0.10.0/go.mod h1:3WnFRnpSIV4AA2lshXZU0IuBRmwWpbJulfotIOX3o+M=
+github.com/ipni/go-libipni v0.10.1 h1:8zX6gsbeZtJQIjZOJyXH/BAi42DnPJFKHILyJ9nAtC8=
+github.com/ipni/go-libipni v0.10.1/go.mod h1:3WnFRnpSIV4AA2lshXZU0IuBRmwWpbJulfotIOX3o+M=
 github.com/ipni/index-provider v0.16.3 h1:oHyYK0lSQu9rY22Apst9+/g0sq8iwu38QSqbVjVtvC4=
 github.com/ipni/index-provider v0.16.3/go.mod h1:TttX+YCYCKRfJhf87zO2zWyJ4zaTQ3WyDL9/Cb6wWM4=
 github.com/ipsn/go-secp256k1 v0.0.0-20180726113642-9d62b9f0bc52/go.mod h1:fdg+/X9Gg4AsAIzWpEHwnqd+QY3b7lajxyjE1m4hkq4=
