@@ -22,7 +22,7 @@ require (
 	github.com/filecoin-project/go-commp-utils/v2 v2.1.0
 	github.com/filecoin-project/go-data-segment v0.0.1
 	github.com/filecoin-project/go-fil-commcid v0.3.1
-	github.com/filecoin-project/go-fil-commp-hashhash v0.5.0
+	github.com/filecoin-project/go-fil-commp-hashhash v0.5.1-0.20261217130608-62482743c545
 	github.com/filecoin-project/go-jsonrpc v0.10.3
 	github.com/filecoin-project/go-state-types v0.19.1
 	github.com/filecoin-project/lotus v1.38.3
@@ -64,6 +64,7 @@ require (
 	github.com/whyrusleeping/cbor-gen v0.3.2-0.20250409092040-76796969edea
 	github.com/yugabyte/pgx/v5 v5.7.6-yb-1
 	go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp v0.73.0
+	go.opentelemetry.io/contrib/instrumentation/runtime v0.73.0
 	go.opentelemetry.io/otel v1.48.0
 	go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetrichttp v1.48.0
 	go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp v1.48.0
@@ -303,6 +304,7 @@ require (
 	go.opentelemetry.io/otel/exporters/otlp/otlptrace v1.48.0 // indirect
 	go.opentelemetry.io/otel/exporters/prometheus v0.68.0 // indirect
 	go.opentelemetry.io/otel/log v1.48.0 // indirect
+	go.opentelemetry.io/otel/metric/x v0.70.0 // indirect
 	go.opentelemetry.io/proto/otlp v1.11.0 // indirect
 	go.opentelemetry.io/proto/slim/otlp v1.11.1 // indirect
 	go.uber.org/dig v1.19.0 // indirect
@@ -331,4 +333,4 @@ require (
 
 replace google.golang.org/genproto => google.golang.org/genproto v0.0.0-20240617180043-68d350f18fd4
 
-replace github.com/filecoin-project/curio => github.com/fil-forge/curio v1.29.5-0.20261215150215-3fbf268b2243
+replace github.com/filecoin-project/curio => github.com/fil-forge/curio v1.29.5-0.20261217162005-2183e2f17b9e

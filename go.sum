@@ -555,8 +555,8 @@ github.com/felixge/httpsnoop v1.1.0 h1:3YtUj32ZZkqZtt3sZZsClsymw/QDuVfpNhoA31zeO
 github.com/felixge/httpsnoop v1.1.0/go.mod h1:Zqxgdd+1Rkcz8euOqdr7lqgCRJztwr5hp9vDSi5UZCE=
 github.com/ferranbt/fastssz v0.1.4 h1:OCDB+dYDEQDvAgtAGnTSidK1Pe2tW3nFV40XyMkTeDY=
 github.com/ferranbt/fastssz v0.1.4/go.mod h1:Ea3+oeoRGGLGm5shYAeDgu6PGUlcvQhE2fILyD9+tGg=
-github.com/fil-forge/curio v1.29.5-0.20261215150215-3fbf268b2243 h1:oSb8KNDkIcxHTu7CCVZ3QKN8CQbMloeFlUjXf/XSwto=
-github.com/fil-forge/curio v1.29.5-0.20261215150215-3fbf268b2243/go.mod h1:fR7P0GySYO01iYNyaX6yxCxlUMo+nkJXyIZVlQzbUjY=
+github.com/fil-forge/curio v1.29.5-0.20261217162005-2183e2f17b9e h1:mz3DaOfdj7m6LmV6MP4Im92MkXhYbnZh2POWozm2qR4=
+github.com/fil-forge/curio v1.29.5-0.20261217162005-2183e2f17b9e/go.mod h1:fR7P0GySYO01iYNyaX6yxCxlUMo+nkJXyIZVlQzbUjY=
 github.com/fil-forge/delegator v0.0.0-20260814010356-6b1794dbbab9 h1:3fJu3pXa3WBAjfWpFynu0o+Av8FQeELrd1yW58hMdFI=
 github.com/fil-forge/delegator v0.0.0-20260814010356-6b1794dbbab9/go.mod h1:ujU9zx+XbebCDsRJqO/2E1qV+c6RIybXbHLnQiCrRNM=
 github.com/fil-forge/filecoin-services/go v0.0.0-20261209094506-4bf7db097eec h1:lTMFnhvyGSVre14++ABR49Gjn7OK9IySByHAFSO9PEE=
@@ -608,8 +608,8 @@ github.com/filecoin-project/go-f3 v0.8.14 h1:OoQ3AyEF9SKld8K0ykNBekIWIi+9AR0zFh4
 github.com/filecoin-project/go-f3 v0.8.14/go.mod h1:AHR9QP/aake9TVpYSKK+SdcaMLKSui/FDBJ+O6m2BA4=
 github.com/filecoin-project/go-fil-commcid v0.3.1 h1:4EfxpHSlvtkOqa9weG2Yt5kxFmPib2xU7Uc9Lbqk7fs=
 github.com/filecoin-project/go-fil-commcid v0.3.1/go.mod h1:z7Ssf8d7kspF9QRAVHDbZ+43JK4mkhbGH5lyph1TnKY=
-github.com/filecoin-project/go-fil-commp-hashhash v0.5.0 h1:af+t/IJEq5iUhkk3xY9duVar9QkBQU0mqMqpdeF1OJk=
-github.com/filecoin-project/go-fil-commp-hashhash v0.5.0/go.mod h1:PH/zp1sbBNSA7vIsrVFB5oxPBoZWGPpd5/emulOAX5s=
+github.com/filecoin-project/go-fil-commp-hashhash v0.5.1-0.20261217130608-62482743c545 h1:jHMaNoJoHU0JH0qRY2jQflm2XOEXBXt/EjuyjSVZQCc=
+github.com/filecoin-project/go-fil-commp-hashhash v0.5.1-0.20261217130608-62482743c545/go.mod h1:1dbxu/Fb7teMRDeqLUPF7gUJVn1QSuLnR6gfwA7FYtQ=
 github.com/filecoin-project/go-hamt-ipld v0.1.5 h1:uoXrKbCQZ49OHpsTCkrThPNelC4W3LPEk0OrS/ytIBM=
 github.com/filecoin-project/go-hamt-ipld v0.1.5/go.mod h1:6Is+ONR5Cd5R6XZoCse1CWaXZc0Hdb/JeX+EQCQzX24=
 github.com/filecoin-project/go-hamt-ipld/v2 v2.0.0 h1:b3UDemBYN2HNfk3KOXNuxgTTxlWi3xVvbQP0IT38fvM=
@@ -1823,6 +1823,8 @@ go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp v0.48.0/go.mod h1:
 go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp v0.49.0/go.mod h1:p8pYQP+m5XfbZm9fxtSKAbM6oIllS7s2AfxrChvc7iw=
 go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp v0.73.0 h1:WE8m2HQ/GJ4YrD6Czhz2SD8mk+pw3MDW6auqxuWZKb0=
 go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp v0.73.0/go.mod h1:2YNorYTbKlfeMUPprpE1dtb9A2xcxD52UebsYJRVY1w=
+go.opentelemetry.io/contrib/instrumentation/runtime v0.73.0 h1:dOJLJaBa/JtlyPO5u+EY6PZMzZZesKJIyyMGKJjHbAc=
+go.opentelemetry.io/contrib/instrumentation/runtime v0.73.0/go.mod h1:IOQRlTdA4pX6kG69jpmcqgBKOvFN7pu4jtRFbIhqv/E=
 go.opentelemetry.io/contrib/propagators/b3 v1.46.0 h1:OFVqWObn7xLIbOjE/koO0LS9fZJNgAyBD0msA+UQAoc=
 go.opentelemetry.io/contrib/propagators/b3 v1.46.0/go.mod h1:t/d64xy7xuuEDJN/4ThqohLgRhIuQxL9y7P1v02bYuM=
 go.opentelemetry.io/otel v1.21.0/go.mod h1:QZzNPQPm1zLX4gZK4cMi+71eaorMSGT3A4znnUvNNEo=
