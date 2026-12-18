@@ -216,6 +216,25 @@ func TestCommpConfig_Delay(t *testing.T) {
 	})
 }
 
+// TestCommpConfig_MaxTasks pins that a configured cap reaches the app config
+// and that an absent one stays absent when init writes the file, so the cap
+// is sized from the CPU quota of wherever the node starts.
+func TestCommpConfig_MaxTasks(t *testing.T) {
+	t.Run("a configured value reaches the app config", func(t *testing.T) {
+		cfg := DefaultAggregationConfig()
+		cfg.CommP.MaxTasks = 7
+		got, err := cfg.ToAppConfig()
+		require.NoError(t, err)
+		assert.Equal(t, uint(7), got.CommP.MaxTasks)
+	})
+
+	t.Run("toml encoding omits the zero default", func(t *testing.T) {
+		var buf bytes.Buffer
+		require.NoError(t, toml.NewEncoder(&buf).Encode(DefaultAggregationConfig().CommP))
+		assert.NotContains(t, buf.String(), "max_tasks")
+	})
+}
+
 func TestResolvePaymentToken(t *testing.T) {
 	const (
 		token      = "0x00000000000000000000000000000000000000Aa"

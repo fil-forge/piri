@@ -38,7 +38,7 @@ func TestDoCommp(t *testing.T) {
 		commpMh, err := mh.Encode(commpDigest, uint64(multicodec.Sha2_256Trunc254Padded))
 		require.NoError(t, err)
 
-		actualV2CID, actualPaddedSize, err := doCommp(commpMh, bytes.NewReader(data), size)
+		actualV2CID, actualPaddedSize, _, err := doCommp(commpMh, bytes.NewReader(data), size)
 		require.NoError(t, err)
 
 		require.Equal(t, paddedSize, actualPaddedSize)
@@ -62,7 +62,7 @@ func TestDoCommp(t *testing.T) {
 		commpMh, err := mh.Encode(commpDigest, uint64(multicodec.Fr32Sha256Trunc254Padbintree))
 		require.NoError(t, err)
 
-		actualV2CID, actualPaddedSize, err := doCommp(commpMh, bytes.NewReader(data), size)
+		actualV2CID, actualPaddedSize, _, err := doCommp(commpMh, bytes.NewReader(data), size)
 		require.NoError(t, err)
 
 		require.Equal(t, paddedSize, actualPaddedSize)
@@ -83,7 +83,7 @@ func TestDoCommp(t *testing.T) {
 		require.NoError(t, err)
 
 		userCID := randomCID(t, data)
-		actualV2CID, actualPaddedSize, err := doCommp(userCID.Hash(), bytes.NewReader(data), size)
+		actualV2CID, actualPaddedSize, _, err := doCommp(userCID.Hash(), bytes.NewReader(data), size)
 		require.NoError(t, err)
 
 		require.Equal(t, paddedSize, actualPaddedSize)
@@ -97,7 +97,7 @@ func TestDoCommpStopsWorkersOnReadError(t *testing.T) {
 	reader := io.MultiReader(bytes.NewReader(data), errReader{errors.New("read failed")})
 	blob := randomMultihash(t, data)
 
-	_, _, err := doCommp(blob, reader, uint64(2*len(data)))
+	_, _, _, err := doCommp(blob, reader, uint64(2*len(data)))
 	require.ErrorContains(t, err, "read failed")
 
 	require.Eventually(t, func() bool { return commpGoroutines() == 0 }, 5*time.Second, 10*time.Millisecond,

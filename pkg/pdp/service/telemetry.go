@@ -68,3 +68,32 @@ func (m *pipelineCancelMetrics) record(ctx context.Context, age time.Duration, h
 	m.cancelled.Add(ctx, 1, attrs)
 	m.age.Record(ctx, age.Seconds(), attrs)
 }
+
+// commPHashMetrics counts the bytes the commP hasher reads. Only a blob whose
+// commP has to be computed is read: a blob already mapped to its commP, or a
+// piece CID whose digest is the commP, costs no hashing and adds nothing.
+// Hashing is the CPU cost behind commP, so this counter is what to compare
+// with the node's CPU use.
+type commPHashMetrics struct {
+	hashed metric.Int64Counter
+}
+
+func newCommPHashMetrics(meter metric.Meter) (*commPHashMetrics, error) {
+	hashed, err := meter.Int64Counter(
+		"piri_pdp_commp_hashed_bytes",
+		metric.WithDescription("Bytes read by the commP hasher"),
+		metric.WithUnit("By"),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("create commp hashed bytes counter: %w", err)
+	}
+	return &commPHashMetrics{hashed: hashed}, nil
+}
+
+// record counts n hashed bytes. A nil receiver records nothing.
+func (m *commPHashMetrics) record(ctx context.Context, n int64) {
+	if m == nil || n == 0 {
+		return
+	}
+	m.hashed.Add(context.WithoutCancel(ctx), n)
+}

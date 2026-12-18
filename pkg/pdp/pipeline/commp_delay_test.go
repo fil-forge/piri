@@ -138,6 +138,46 @@ func TestCommPBacklog(t *testing.T) {
 	require.EqualValues(t, 4, b.due)
 }
 
+// TestCommPBacklog_Claimed: claimed rows count while their task is still in
+// harmony_task and has not recorded a commP, and the oldest is measured past
+// its due time. A row whose task gave up, or that has its commP, does not
+// count.
+func TestCommPBacklog_Claimed(t *testing.T) {
+	p := newTestPipeline(t)
+	*p.delay = time.Hour
+	ctx := t.Context()
+
+	insert := func(seed string, commpTaskID int, commp any, age string) {
+		blob, _, _ := testBlobAndPiece(t, seed)
+		_, err := p.db.Exec(ctx, `
+			INSERT INTO pdp_blob_pipeline (digest, staged, commp_task_id, commp, created_at)
+			VALUES ($1, false, $2, $3, now() - $4::interval)
+		`, []byte(blob), commpTaskID, commp, age)
+		require.NoError(t, err)
+	}
+	for _, id := range []int{7, 8, 9} {
+		_, err := p.db.Exec(ctx, `
+			INSERT INTO harmony_task (id, posted_time, added_by, name)
+			VALUES ($1, now(), 1, 'PDPCommP')
+		`, id)
+		require.NoError(t, err)
+	}
+	insert("waiting-older", 7, nil, "3 hours")
+	insert("waiting", 8, nil, "70 minutes")
+	insert("hashed", 9, "baga-placeholder", "5 hours")
+	insert("gave-up", 10, nil, "6 hours")
+
+	b, err := p.commp.backlog(ctx)
+	require.NoError(t, err)
+
+	t.Run("counts rows with a live task and no commP", func(t *testing.T) {
+		require.EqualValues(t, 2, b.claimed)
+	})
+	t.Run("measures the oldest past its due time", func(t *testing.T) {
+		require.InDelta(t, (2 * time.Hour).Seconds(), b.oldestClaimed.Seconds(), 60)
+	})
+}
+
 // TestDo_CancelledHeldRowIsNoop: a task that starts after the removal sweep
 // cancelled its row (released during the delay) completes without work.
 func TestDo_CancelledHeldRowIsNoop(t *testing.T) {

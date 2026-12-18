@@ -74,6 +74,9 @@ type PDPService struct {
 	// cancels counts the pipeline rows the removal sweep cancels; nil records
 	// nothing.
 	cancels *pipelineCancelMetrics
+	// commPHashed counts the bytes the commP hasher reads; nil records
+	// nothing.
+	commPHashed *commPHashMetrics
 
 	name string
 
@@ -127,7 +130,12 @@ func New(
 	registryContract smartcontracts.Registry,
 	pieceSize piecesize.Policy,
 ) (*PDPService, error) {
-	cancels, err := newPipelineCancelMetrics(otel.GetMeterProvider().Meter("github.com/fil-forge/piri/pkg/pdp/service"))
+	meter := otel.GetMeterProvider().Meter("github.com/fil-forge/piri/pkg/pdp/service")
+	cancels, err := newPipelineCancelMetrics(meter)
+	if err != nil {
+		return nil, err
+	}
+	commPHashed, err := newCommPHashMetrics(meter)
 	if err != nil {
 		return nil, err
 	}
@@ -138,6 +146,7 @@ func New(
 		address:          cfg.OwnerAddress,
 		db:               db,
 		cancels:          cancels,
+		commPHashed:      commPHashed,
 		name:             types.ServiceLabel,
 		pieceResolver:    resolver,
 		pieceReader:      reader,
