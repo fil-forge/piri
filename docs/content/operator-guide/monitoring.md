@@ -113,9 +113,9 @@ Piri emits OpenTelemetry metrics and traces for detailed observability.
 
 ### CPU Use
 
-Piri's CPU follows its upload rate: every accepted blob is hashed for its CommP,
-and the hashing allocates, which garbage collection then pays for. These
-queries split the CPU between the two. They use the names a Prometheus-facing
+Piri's CPU follows its upload rate: every accepted blob is hashed for its CommP.
+These queries show how busy CommP keeps the node and how much of the CPU goes
+to garbage collection. They use the names a Prometheus-facing
 collector gives the metrics (see
 [Telemetry > Grafana](../concepts/telemetry.md#grafana)).
 
