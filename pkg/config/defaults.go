@@ -34,6 +34,8 @@ const (
 	CommPJobQueueRetryDelay Key = "pdp.aggregation.commp.job_queue.retry_delay"
 	// CommPDelay is dynamic - can change at runtime.
 	CommPDelay Key = "pdp.aggregation.commp.delay"
+	// CommPMaxTasks defaults to zero: size from the CPU quota at start.
+	CommPMaxTasks Key = "pdp.aggregation.commp.max_tasks"
 )
 
 // PDP Aggregation - Aggregator
@@ -83,6 +85,7 @@ var defaultValues = map[Key]any{
 	CommPJobQueueRetries:    50,
 	CommPJobQueueRetryDelay: 10 * time.Second,
 	CommPDelay:              commp.DefaultDelay,
+	CommPMaxTasks:           uint(0),
 
 	AggregatorJobQueueWorkers:    runtime.NumCPU(),
 	AggregatorJobQueueRetries:    50,

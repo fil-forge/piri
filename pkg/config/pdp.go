@@ -337,7 +337,12 @@ type CommpConfig struct {
 	// the default. A pointer so that a file written back by `setup install`
 	// keeps an explicit "0s" and omits an absent key, instead of turning one
 	// into the other. Dynamic.
-	Delay    *time.Duration `mapstructure:"delay" toml:"delay,omitempty"`
+	Delay *time.Duration `mapstructure:"delay" toml:"delay,omitempty"`
+	// MaxTasks caps how many commP calculations the node runs at once. Zero
+	// (the key absent) sizes it from the CPU quota at each start, see
+	// commp.MaxTasks; init leaves it out so the default follows the quota of
+	// wherever the node runs.
+	MaxTasks uint           `mapstructure:"max_tasks" toml:"max_tasks,omitzero"`
 	JobQueue JobQueueConfig `mapstructure:"job_queue" toml:"job_queue,omitempty"`
 }
 
@@ -452,6 +457,7 @@ func (c AggregationConfig) ToAppConfig() (app.AggregationConfig, error) {
 	return app.AggregationConfig{
 		CommP: app.CommpConfig{
 			Delay:    delay,
+			MaxTasks: c.CommP.MaxTasks,
 			JobQueue: commpJobQueueCfg,
 		},
 		Aggregator: aggregatorCfg,

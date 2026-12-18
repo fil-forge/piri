@@ -22,6 +22,9 @@ type CollectorConfig struct {
 type Config struct {
 	Collectors []CollectorConfig
 	Options    []sdkmetric.Option
+	// Producers supply metrics computed outside the SDK's instruments, such
+	// as the Go runtime's histograms. Every collector exports them.
+	Producers []sdkmetric.Producer
 }
 
 func NewProvider(
@@ -54,7 +57,11 @@ func NewProvider(
 		if err != nil {
 			return nil, nil, fmt.Errorf("failed to create metrics provider: %w", err)
 		}
-		readers = append(readers, sdkmetric.NewPeriodicReader(exporter, sdkmetric.WithInterval(collector.PublishInterval)))
+		readerOpts := []sdkmetric.PeriodicReaderOption{sdkmetric.WithInterval(collector.PublishInterval)}
+		for _, p := range cfg.Producers {
+			readerOpts = append(readerOpts, sdkmetric.WithProducer(p))
+		}
+		readers = append(readers, sdkmetric.NewPeriodicReader(exporter, readerOpts...))
 	}
 
 	// attach the resource

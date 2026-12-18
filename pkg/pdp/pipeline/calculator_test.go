@@ -12,6 +12,7 @@ import (
 	"github.com/multiformats/go-multihash"
 	"github.com/stretchr/testify/require"
 
+	"github.com/fil-forge/piri/pkg/config/app"
 	"github.com/fil-forge/piri/pkg/internal/testutil"
 	"github.com/fil-forge/piri/pkg/pdp/aggregation/commp"
 )
@@ -64,7 +65,8 @@ func newTestPipeline(t *testing.T) testPipeline {
 	t.Helper()
 	db := testutil.NewHarmonyDB(t)
 	delay := new(time.Duration)
-	commpTask := NewCommPTask(db, nil, nil, commp.NewPolicy(func() time.Duration { return *delay }))
+	commpTask, err := NewCommPTask(db, nil, nil, commp.NewPolicy(func() time.Duration { return *delay }), app.CommpConfig{})
+	require.NoError(t, err)
 	commpTask.Adder(fakeAdder(t, db))
 	settler := &fakeSettler{}
 	settle := NewSettleTask(db, settler, commpTask)
