@@ -17,7 +17,7 @@ func TestOptInRuntimeMetrics_ListsTheCPUAndGCMetrics(t *testing.T) {
 
 	require.NoError(t, optInRuntimeMetrics())
 
-	require.Equal(t, "go.cpu.time,go.memory.gc.cycles,go.memory.gc.pause.duration", os.Getenv(runtimeMetricsOptInEnv))
+	require.Equal(t, "go.cpu.time,go.memory.gc.cycles", os.Getenv(runtimeMetricsOptInEnv))
 }
 
 func TestOptInRuntimeMetrics_KeepsWhatTheOperatorListed(t *testing.T) {
@@ -25,7 +25,7 @@ func TestOptInRuntimeMetrics_KeepsWhatTheOperatorListed(t *testing.T) {
 
 	require.NoError(t, optInRuntimeMetrics())
 
-	require.Equal(t, "go.any.metric, go.cpu.time,go.memory.gc.cycles,go.memory.gc.pause.duration", os.Getenv(runtimeMetricsOptInEnv))
+	require.Equal(t, "go.any.metric, go.cpu.time,go.memory.gc.cycles", os.Getenv(runtimeMetricsOptInEnv))
 }
 
 // TestStartRuntimeMetrics_ExportsTheMetricsThatExplainCPUUse guards the
@@ -52,7 +52,6 @@ func TestStartRuntimeMetrics_ExportsTheMetricsThatExplainCPUUse(t *testing.T) {
 	require.Subset(t, names, []string{
 		"go.cpu.time",
 		"go.memory.gc.cycles",
-		"go.memory.gc.pause.duration",
 		"go.memory.used",
 		"go.memory.gc.goal",
 		"go.goroutine.count",

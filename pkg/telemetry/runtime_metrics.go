@@ -20,12 +20,13 @@ const runtimeMetricsOptInEnv = "OTEL_GO_X_RUNTIME_METRICS_OPTIN"
 
 // runtimeMetricsOptIn are the runtime metrics that explain where the
 // process's CPU goes and are off by default: CPU time by state, which gives
-// the share garbage collection takes, the count of GC cycles, and the
-// distribution of GC stop-the-world pauses.
+// the share garbage collection takes and the time it stops the process, and
+// the count of GC cycles. The distribution of individual GC pauses,
+// go.memory.gc.pause.duration, is left off: it costs about 160 series per
+// node for a question these two already answer, whether pauses grow.
 var runtimeMetricsOptIn = []string{
 	goconv.CPUTimeObservable{}.Name(),
 	goconv.MemoryGCCyclesObservable{}.Name(),
-	goconv.MemoryGCPauseDuration{}.Name(),
 }
 
 // optInRuntimeMetrics adds runtimeMetricsOptIn to the opt-in variable,
@@ -47,8 +48,8 @@ func optInRuntimeMetrics() error {
 }
 
 // startRuntimeMetrics exports the Go runtime's memory, goroutine, GC and CPU
-// metrics through provider. The runtime's histograms (scheduling latency and
-// GC pauses) come from runtime.NewProducer, which the metric readers take.
+// metrics through provider. The runtime's scheduling latency histogram comes
+// from runtime.NewProducer, which the metric readers take.
 func startRuntimeMetrics(provider metric.MeterProvider) error {
 	if err := runtime.Start(runtime.WithMeterProvider(provider)); err != nil {
 		return fmt.Errorf("starting go runtime metrics: %w", err)

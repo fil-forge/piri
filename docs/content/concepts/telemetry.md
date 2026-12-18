@@ -24,14 +24,13 @@ System-level metrics for monitoring node health:
 The Go runtime's own view of the process, from OpenTelemetry's
 [runtime instrumentation](https://pkg.go.dev/go.opentelemetry.io/contrib/instrumentation/runtime).
 They show where Piri's CPU and memory go: how much CPU garbage collection takes,
-how often it runs and how long it stops the process, the heap, and the
+how often it runs and how much time it stops the process for, the heap, and the
 goroutine count. The CPU time is the runtime's estimate, split by what the
 runtime spent it on; compare its rate with the container's CPU use from
 cAdvisor.
 
-Piri turns on the instrumentation's opt-in metrics (`go.cpu.time`,
-`go.memory.gc.cycles` and `go.memory.gc.pause.duration`) by adding them to the
-experimental `OTEL_GO_X_RUNTIME_METRICS_OPTIN` environment variable at start,
+Piri turns on two of the instrumentation's opt-in metrics, `go.cpu.time` and
+`go.memory.gc.cycles`, by adding them to the experimental `OTEL_GO_X_RUNTIME_METRICS_OPTIN` environment variable at start,
 keeping anything an operator listed there. The second column is the name after
 a Prometheus-facing collector converts it (see [Grafana](#grafana) below).
 
@@ -39,7 +38,6 @@ a Prometheus-facing collector converts it (see [Grafana](#grafana) below).
 |--------|-----------------|------|-------------|
 | <nobr>`go.cpu.time`</nobr> | `go_cpu_time_seconds_total` | Counter | CPU time the runtime estimates it spent, by `go.cpu.state` and `go.cpu.detailed_state` |
 | <nobr>`go.memory.gc.cycles`</nobr> | `go_memory_gc_cycles_total` | Counter | Completed GC cycles |
-| <nobr>`go.memory.gc.pause.duration`</nobr> | `go_memory_gc_pause_duration_seconds` | Histogram | Stop-the-world GC pauses |
 | <nobr>`go.memory.used`</nobr> | `go_memory_used_bytes` | Gauge | Memory the runtime holds, by `go.memory.type` and `go.memory.detailed_type` |
 | <nobr>`go.memory.gc.goal`</nobr> | `go_memory_gc_goal_bytes` | Gauge | Heap size at which the next GC cycle ends |
 | <nobr>`go.memory.allocated`</nobr> | `go_memory_allocated_bytes_total` | Counter | Bytes allocated on the heap |
@@ -59,8 +57,11 @@ a Prometheus-facing collector converts it (see [Grafana](#grafana) below).
 | `go.memory.type` | `stack` or `other` |
 | `go.memory.detailed_type` | The runtime's memory class: `heap/objects` is the heap's live and not yet swept objects; `heap/free`, `heap/unused`, `heap/stacks`, `os-stacks`, `metadata/*`, `profiling/buckets` and `other` make up the rest |
 
-The two histograms carry the Go runtime's own buckets, about 160 each, so they
-add about 330 series per Piri.
+`go.schedule.duration` carries the Go runtime's own buckets, about 160, so it
+adds about 165 series per Piri. The time GC stops the process is the
+`gc/pause` detailed state of `go.cpu.time`. The distribution of individual pauses,
+`go.memory.gc.pause.duration`, is another opt-in of the same size; an operator
+who needs it can list it in `OTEL_GO_X_RUNTIME_METRICS_OPTIN`.
 
 ### Job Queue Metrics
 
