@@ -47,13 +47,17 @@ func (r *StoreReader) Read(ctx context.Context, blob multihash.Multihash, option
 
 // Has asks the store every time: a blob can be removed, and a staged one moves
 // to its digest's key, so an earlier answer says nothing about now.
+//
+// The object Get opens is closed unread. A MinIO object holds a goroutine
+// until it is closed, and closing it before the first read sends no request.
 func (r *StoreReader) Has(ctx context.Context, blob multihash.Multihash) (bool, error) {
-	_, err := r.store.Get(ctx, blob)
+	obj, err := r.store.Get(ctx, blob)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			return false, nil
 		}
 		return false, types.WrapError(types.KindInternal, "failed to read data", err)
 	}
+	_ = obj.Body().Close()
 	return true, nil
 }
