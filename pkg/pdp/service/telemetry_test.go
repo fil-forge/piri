@@ -14,17 +14,16 @@ import (
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 )
 
-func TestCountingReader_CountsEveryByteOfABlobWhoseCommPIsComputed(t *testing.T) {
+func TestDoCommp_ReportsEveryByteOfABlobWhoseCommPIsComputedAsHashed(t *testing.T) {
 	data := testutil.RandomBytes(t, 64<<10)
-	reader := &countingReader{r: bytes.NewReader(data)}
 
-	_, _, err := doCommp(randomMultihash(t, data), reader, uint64(len(data)))
+	_, _, hashed, err := doCommp(randomMultihash(t, data), bytes.NewReader(data), uint64(len(data)))
 	require.NoError(t, err)
 
-	require.EqualValues(t, len(data), reader.n)
+	require.EqualValues(t, len(data), hashed)
 }
 
-func TestCountingReader_CountsNothingForAPieceCIDBlob(t *testing.T) {
+func TestDoCommp_ReportsNothingHashedForAPieceCIDBlob(t *testing.T) {
 	data := testutil.RandomBytes(t, 64<<10)
 	calc := &commp.Calc{}
 	_, err := calc.Write(data)
@@ -33,12 +32,11 @@ func TestCountingReader_CountsNothingForAPieceCIDBlob(t *testing.T) {
 	require.NoError(t, err)
 	pieceMh, err := mh.Encode(digest, uint64(multicodec.Fr32Sha256Trunc254Padbintree))
 	require.NoError(t, err)
-	reader := &countingReader{r: bytes.NewReader(data)}
 
-	_, _, err = doCommp(pieceMh, reader, uint64(len(data)))
+	_, _, hashed, err := doCommp(pieceMh, bytes.NewReader(data), uint64(len(data)))
 	require.NoError(t, err)
 
-	require.Zero(t, reader.n)
+	require.Zero(t, hashed)
 }
 
 func TestCommPHashMetrics_ExportsTheHashedBytesUnderTheDocumentedName(t *testing.T) {

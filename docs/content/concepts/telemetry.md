@@ -217,7 +217,7 @@ for an example alert.
 | Label | Description |
 |-------|-------------|
 | `stage` | `before_commp` when the blob's CommP was never computed (the delay saved it), `after_commp` when it was computed but not yet aggregated (`piri_pdp_pipeline_cancelled*`) |
-| `outcome` | `ok` when the task recorded the blob's CommP and handed the row on, `skipped` when there was nothing to compute (the row was cancelled, or an earlier attempt recorded the CommP), `error` when the run failed and will be retried (`piri_pdp_commp_task_duration_seconds`) |
+| `outcome` | `ok` when the task recorded the blob's CommP and handed the row on (it includes the few runs that took a CommP already mapped, or a piece CID's, without hashing), `skipped` when there was nothing to compute (the row was cancelled, or an earlier attempt recorded the CommP), `error` when the run failed and will be retried (`piri_pdp_commp_task_duration_seconds`) |
 
 ### IPNI Publishing Metrics
 

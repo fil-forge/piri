@@ -50,9 +50,8 @@ func (p *PDPService) CalculateCommP(ctx context.Context, blob multihash.Multihas
 		}
 		defer readObj.Data.Close()
 
-		data := &countingReader{r: readObj.Data}
-		pieceCID, paddedSize, err := doCommp(blob, data, uint64(readObj.Size))
-		p.commPHashed.record(ctx, data.n)
+		pieceCID, paddedSize, hashed, err := doCommp(blob, readObj.Data, uint64(readObj.Size))
+		p.commPHashed.record(ctx, hashed)
 		if err != nil {
 			return types.CalculateCommPResponse{}, err
 		}
@@ -83,39 +82,42 @@ func (p *PDPService) CalculateCommP(ctx context.Context, blob multihash.Multihas
 	return v.(types.CalculateCommPResponse), nil
 }
 
-func doCommp(blob multihash.Multihash, data io.Reader, size uint64) (cid.Cid, uint64, error) {
+// doCommp returns the blob's piece CID and padded size, and how many bytes of
+// data it hashed: zero when the blob's digest is already its commP, which it
+// converts without reading data.
+func doCommp(blob multihash.Multihash, data io.Reader, size uint64) (cid.Cid, uint64, int64, error) {
 	piece, err := multihash.Decode(blob)
 	if err != nil {
-		return cid.Undef, 0, fmt.Errorf("invalid multihash: %w", err)
+		return cid.Undef, 0, 0, fmt.Errorf("invalid multihash: %w", err)
 	}
 	switch piece.Code {
 	case uint64(multicodec.Sha2_256Trunc254Padded):
 		// we have a pieceCID v1, convert to v2 and return padded size
 		pv1, err := commcid.DataCommitmentV1ToCID(piece.Digest)
 		if err != nil {
-			return cid.Undef, 0, err
+			return cid.Undef, 0, 0, err
 		}
 		pieceCID, err := commcid.PieceCidV2FromV1(pv1, size)
 		if err != nil {
-			return cid.Undef, 0, fmt.Errorf("failed to convert pieceCid %s from v1 to v2: %w", pv1, err)
+			return cid.Undef, 0, 0, fmt.Errorf("failed to convert pieceCid %s from v1 to v2: %w", pv1, err)
 		}
 		treeHeight, _, err := commcid.PayloadSizeToV1TreeHeightAndPadding(size)
 		if err != nil {
-			return cid.Undef, 0, err
+			return cid.Undef, 0, 0, err
 		}
 		paddedSize := uint64(32) << treeHeight
-		return pieceCID, paddedSize, nil
+		return pieceCID, paddedSize, 0, nil
 	case uint64(multicodec.Fr32Sha256Trunc254Padbintree):
 		pieceCID, err := commcid.DataCommitmentToPieceCidv2(piece.Digest, size)
 		if err != nil {
-			return cid.Undef, 0, err
+			return cid.Undef, 0, 0, err
 		}
 		treeHeight, _, err := commcid.PayloadSizeToV1TreeHeightAndPadding(size)
 		if err != nil {
-			return cid.Undef, 0, err
+			return cid.Undef, 0, 0, err
 		}
 		paddedSize := uint64(32) << treeHeight
-		return pieceCID, paddedSize, nil
+		return pieceCID, paddedSize, 0, nil
 	default:
 		// need to calculate commp
 		cp := &commp.Calc{}
@@ -124,34 +126,34 @@ func doCommp(blob multihash.Multihash, data io.Reader, size uint64) (cid.Cid, ui
 		defer cp.Reset()
 		written, err := io.Copy(cp, data)
 		if err != nil {
-			return cid.Undef, 0, err
+			return cid.Undef, 0, written, err
 		}
 
 		if uint64(written) != size {
-			return cid.Undef, 0, fmt.Errorf("failed to compute commp digest: expected %d bytes, got %d", size, written)
+			return cid.Undef, 0, written, fmt.Errorf("failed to compute commp digest: expected %d bytes, got %d", size, written)
 		}
 
 		commpDigest, commpPaddedSize, err := cp.Digest()
 		if err != nil {
-			return cid.Undef, 0, fmt.Errorf("failed to compute commp digest: %w", err)
+			return cid.Undef, 0, written, fmt.Errorf("failed to compute commp digest: %w", err)
 		}
 
 		pieceCID, err := commcid.DataCommitmentToPieceCidv2(commpDigest, size)
 		if err != nil {
-			return cid.Undef, 0, fmt.Errorf("failed to convert commp digeat to piece cid v2: %w", err)
+			return cid.Undef, 0, written, fmt.Errorf("failed to convert commp digeat to piece cid v2: %w", err)
 		}
 
 		treeHeight, _, err := commcid.PayloadSizeToV1TreeHeightAndPadding(size)
 		if err != nil {
-			return cid.Undef, 0, err
+			return cid.Undef, 0, written, err
 		}
 
 		expectedPaddedSize := uint64(32) << treeHeight
 		if commpPaddedSize != expectedPaddedSize {
-			return cid.Undef, 0, fmt.Errorf("unexpected padded size from commp calculation: got %d, expected %d (raw size: %d)", commpPaddedSize, expectedPaddedSize, size)
+			return cid.Undef, 0, written, fmt.Errorf("unexpected padded size from commp calculation: got %d, expected %d (raw size: %d)", commpPaddedSize, expectedPaddedSize, size)
 		}
 
-		return pieceCID, commpPaddedSize, nil
+		return pieceCID, commpPaddedSize, written, nil
 	}
 
 }
