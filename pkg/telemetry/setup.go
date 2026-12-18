@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"go.opentelemetry.io/contrib/instrumentation/runtime"
 	"go.opentelemetry.io/otel"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/resource"
@@ -43,6 +44,12 @@ func Setup(ctx context.Context, network string, id string, cfg app.TelemetryConf
 	// through Piri's logger.
 	otel.SetErrorHandler(newErrorHandler())
 
+	// Before the runtime producer below is created and the runtime
+	// instrumentation starts: both read the opt-in list once.
+	if err := optInRuntimeMetrics(); err != nil {
+		return nil, err
+	}
+
 	// Build metrics collectors list
 	var metricCollectors []metrics.CollectorConfig
 	for _, c := range cfg.Metrics {
@@ -69,7 +76,7 @@ func Setup(ctx context.Context, network string, id string, cfg app.TelemetryConf
 		})
 	}
 
-	return telemetry.New(
+	t, err := telemetry.New(
 		ctx,
 		environment,
 		"piri",
@@ -84,7 +91,9 @@ func Setup(ctx context.Context, network string, id string, cfg app.TelemetryConf
 					DefaultHTTPServerRequestBodySizeView,
 					DefaultHTTPServerResponseBodySizeView,
 				),
+				sdkmetric.WithView(runtimeMetricViews()...),
 			},
+			Producers: []sdkmetric.Producer{runtime.NewProducer()},
 		},
 		// No sampler option: the SDK's default, ParentBased(AlwaysSample()), starts
 		// a trace for every request that arrives without one and follows the
@@ -99,6 +108,13 @@ func Setup(ctx context.Context, network string, id string, cfg app.TelemetryConf
 		// to a name of their choosing instead of the DID.
 		resource.WithFromEnv(),
 	)
+	if err != nil {
+		return nil, err
+	}
+	if err := startRuntimeMetrics(t.Metrics); err != nil {
+		return nil, err
+	}
+	return t, nil
 }
 
 var HTTPServerDurationBounds = []float64{

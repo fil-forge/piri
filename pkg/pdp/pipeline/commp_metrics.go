@@ -3,9 +3,11 @@ package pipeline
 import (
 	"context"
 	"fmt"
+	"sync/atomic"
 	"time"
 
 	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
 	"go.uber.org/fx"
 )
@@ -123,6 +125,71 @@ func registerCommPMetrics(lc fx.Lifecycle, task *CommPTask) {
 			return nil
 		},
 	})
+}
+
+// The outcome attribute of piri_pdp_commp_task_duration_seconds.
+const (
+	// commpOutcomeOK labels a run that took the blob's commP from the
+	// calculator, recorded it and handed the row on to aggregation.
+	commpOutcomeOK = "ok"
+	// commpOutcomeSkipped labels a run that had nothing to compute: the
+	// removal sweep had cancelled the row, or an earlier attempt had already
+	// recorded the commP. It costs a query or two, so it is kept apart from
+	// the runs that hash.
+	commpOutcomeSkipped = "skipped"
+	// commpOutcomeError labels a run that failed and will be retried.
+	commpOutcomeError = "error"
+)
+
+// commpTaskMetrics records the commP task runs on this node: how many run
+// now, to compare with piri_pdp_commp_max_tasks, and how long each took, by
+// outcome. A running count at the cap means every commP slot is busy. The
+// duration of the ok runs is what one commP costs, and with the hashed bytes
+// counter it gives the rate one task hashes at.
+type commpTaskMetrics struct {
+	running  atomic.Int64
+	duration metric.Float64Histogram
+}
+
+func newCommPTaskMetrics(meter metric.Meter) (*commpTaskMetrics, error) {
+	m := &commpTaskMetrics{}
+	duration, err := meter.Float64Histogram(
+		"piri_pdp_commp_task_duration_seconds",
+		metric.WithDescription("How long a commP task run took, by outcome"),
+		metric.WithUnit("s"),
+		metric.WithExplicitBucketBoundaries(0.01, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60, 300),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("create commp task duration histogram: %w", err)
+	}
+	m.duration = duration
+	if _, err := meter.Int64ObservableGauge(
+		"piri_pdp_commp_running_tasks",
+		metric.WithDescription("commP tasks running on this node now"),
+		metric.WithUnit("{task}"),
+		metric.WithInt64Callback(func(_ context.Context, o metric.Int64Observer) error {
+			o.Observe(m.running.Load())
+			return nil
+		}),
+	); err != nil {
+		return nil, fmt.Errorf("create commp running tasks gauge: %w", err)
+	}
+	return m, nil
+}
+
+// start counts one task run as running until the returned function records
+// its outcome. A nil receiver records nothing.
+func (m *commpTaskMetrics) start(ctx context.Context) func(outcome string) {
+	if m == nil {
+		return func(string) {}
+	}
+	m.running.Add(1)
+	began := time.Now()
+	return func(outcome string) {
+		m.running.Add(-1)
+		m.duration.Record(context.WithoutCancel(ctx), time.Since(began).Seconds(),
+			metric.WithAttributes(attribute.String("outcome", outcome)))
+	}
 }
 
 type commpBacklog struct {

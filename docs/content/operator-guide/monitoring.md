@@ -81,11 +81,17 @@ Piri emits OpenTelemetry metrics and traces for detailed observability.
 | `piri_pdp_commp_due_blobs` | Blobs past the delay that no CommP task has picked up (near zero outside upload bursts) |
 | `piri_pdp_commp_due_blobs_oldest_seconds` | How long the oldest of those has waited |
 | `piri_pdp_commp_claimed_blobs_oldest_seconds` | How long the oldest blob with a running or waiting CommP task has been past the delay (drains after an upload burst) |
+| `piri_pdp_commp_running_tasks` | CommP tasks running now; at `piri_pdp_commp_max_tasks`, every CommP slot is busy |
+| `piri_pdp_commp_task_duration_seconds` | How long a CommP task takes, by outcome |
+| `piri_pdp_commp_hashed_bytes` | Bytes the CommP hasher read, the CPU cost behind CommP |
 | `piri_pdp_pipeline_cancelled` | Blobs removed before aggregation, by whether their CommP had been computed |
 | `piri_pdp_aggregated_blobs` | Blobs aggregated but not yet added on chain |
 | `piri_pdp_aggregated_blobs_oldest_seconds` | How long ago the oldest of those was aggregated (should stay under about 5 minutes) |
 | `system_cpu_utilization` | CPU usage |
 | `system_memory_used_bytes` | Memory usage |
+| `go.cpu.time` | CPU time the Go runtime spent, by state: `gc` is garbage collection, `user` is Piri's own code |
+| `go.memory.used` | Memory the Go runtime holds; `go.memory.detailed_type` `heap/objects` is the heap |
+| `go.goroutine.count` | Live goroutines |
 | `piri_datadir_free_bytes` | Available disk space |
 | `piri_chain_head_timestamp_seconds` | When the chain head the PDP pipeline last saw was produced |
 | `piri_chain_rpc_reachable` | Whether the last probe call to the chain RPC endpoint succeeded, per client |
@@ -103,6 +109,50 @@ Piri emits OpenTelemetry metrics and traces for detailed observability.
 | `piri_pdp_task_last_success_timestamp_seconds` | When each PDP task last finished a run without a retryable error |
 | `piri_pdp_db_pool_acquires_waited` | PDP database acquires that waited for a free connection (rising share means the pool is too small) |
 | `piri_pdp_db_pool_acquire_wait_seconds` | Time those acquires spent waiting |
+
+### CPU Use
+
+Piri's CPU follows its upload rate: every accepted blob is hashed for its CommP,
+and the hashing allocates, which garbage collection then pays for. These
+queries split the CPU between the two. They use the names a Prometheus-facing
+collector gives the metrics (see
+[Telemetry > Grafana](../concepts/telemetry.md#grafana)).
+
+```promql
+# Share of the CPU the Go runtime used that went to garbage collection. Idle
+# is left out, so this is the share of the work done, not of the CPU quota.
+sum(rate(go_cpu_time_seconds_total{job="forge/piri", go_cpu_state="gc"}[5m]))
+  / sum(rate(go_cpu_time_seconds_total{job="forge/piri", go_cpu_state!="idle"}[5m]))
+
+# GC work charged to the goroutines that allocate, such as upload handlers, as
+# a share of all GC work. A high share means GC is slowing request handling.
+sum(rate(go_cpu_time_seconds_total{job="forge/piri", go_cpu_detailed_state="gc/mark/assist"}[5m]))
+  / sum(rate(go_cpu_time_seconds_total{job="forge/piri", go_cpu_state="gc"}[5m]))
+
+# GC cycles per second.
+rate(go_memory_gc_cycles_total{job="forge/piri"}[5m])
+
+# Heap size.
+go_memory_used_bytes{job="forge/piri", go_memory_detailed_type="heap/objects"}
+
+# CommP slots in use: 1 means every CommP task slot is busy and due blobs wait.
+piri_pdp_commp_running_tasks{job="forge/piri"} / piri_pdp_commp_max_tasks{job="forge/piri"}
+
+# Bytes hashed per second, to compare with the upload rate.
+rate(piri_pdp_commp_hashed_bytes_total{job="forge/piri"}[5m])
+
+# Average time of a CommP task that hashed a blob.
+rate(piri_pdp_commp_task_duration_seconds_sum{job="forge/piri", outcome="ok"}[5m])
+  / rate(piri_pdp_commp_task_duration_seconds_count{job="forge/piri", outcome="ok"}[5m])
+
+# Hash rate of one busy CommP task, in bytes per second.
+rate(piri_pdp_commp_hashed_bytes_total{job="forge/piri"}[5m])
+  / rate(piri_pdp_commp_task_duration_seconds_sum{job="forge/piri", outcome="ok"}[5m])
+```
+
+The last query divides by the time of CommP tasks only, while
+`piri_pdp_commp_hashed_bytes` also counts the hashing `pdp/info` does for a
+client, so it reads high while `pdp/info` hashes.
 
 ### Setting Up Metrics Collection
 

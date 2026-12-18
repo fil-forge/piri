@@ -19,6 +19,49 @@ System-level metrics for monitoring node health:
 | <nobr>`piri_datadir_free_bytes`</nobr>   | Gauge | bytes | Free disk space for data directory  |
 | <nobr>`piri_datadir_total_bytes`</nobr>  | Gauge | bytes | Total disk space for data directory |
 
+### Go Runtime Metrics
+
+The Go runtime's own view of the process, from OpenTelemetry's
+[runtime instrumentation](https://pkg.go.dev/go.opentelemetry.io/contrib/instrumentation/runtime).
+They show where Piri's CPU and memory go: how much CPU garbage collection takes,
+how often it runs and how long it stops the process, the heap, and the
+goroutine count. The CPU time is the runtime's estimate, split by what the
+runtime spent it on; compare its rate with the container's CPU use from
+cAdvisor.
+
+Piri turns on the instrumentation's opt-in metrics (`go.cpu.time`,
+`go.memory.gc.cycles` and `go.memory.gc.pause.duration`) by adding them to the
+experimental `OTEL_GO_X_RUNTIME_METRICS_OPTIN` environment variable at start,
+keeping anything an operator listed there. The second column is the name after
+a Prometheus-facing collector converts it (see [Grafana](#grafana) below).
+
+| Metric | Prometheus name | Type | Description |
+|--------|-----------------|------|-------------|
+| <nobr>`go.cpu.time`</nobr> | `go_cpu_time_seconds_total` | Counter | CPU time the runtime estimates it spent, by `go.cpu.state` and `go.cpu.detailed_state` |
+| <nobr>`go.memory.gc.cycles`</nobr> | `go_memory_gc_cycles_total` | Counter | Completed GC cycles |
+| <nobr>`go.memory.gc.pause.duration`</nobr> | `go_memory_gc_pause_duration_seconds` | Histogram | Stop-the-world GC pauses |
+| <nobr>`go.memory.used`</nobr> | `go_memory_used_bytes` | Gauge | Memory the runtime holds, by `go.memory.type` and `go.memory.detailed_type` |
+| <nobr>`go.memory.gc.goal`</nobr> | `go_memory_gc_goal_bytes` | Gauge | Heap size at which the next GC cycle ends |
+| <nobr>`go.memory.allocated`</nobr> | `go_memory_allocated_bytes_total` | Counter | Bytes allocated on the heap |
+| <nobr>`go.memory.allocations`</nobr> | `go_memory_allocations_total` | Counter | Heap allocations |
+| <nobr>`go.memory.limit`</nobr> | `go_memory_limit_bytes` | Gauge | `GOMEMLIMIT`, when set |
+| <nobr>`go.goroutine.count`</nobr> | `go_goroutine_count` | Gauge | Live goroutines |
+| <nobr>`go.processor.limit`</nobr> | `go_processor_limit` | Gauge | `GOMAXPROCS`, which follows the container's CPU quota |
+| <nobr>`go.config.gogc`</nobr> | `go_config_gogc_percent` | Gauge | `GOGC` |
+| <nobr>`go.schedule.duration`</nobr> | `go_schedule_duration_seconds` | Histogram | Time a runnable goroutine waited for a CPU; it grows when the process has more work than CPUs |
+
+**Labels:**
+
+| Label | Description |
+|-------|-------------|
+| `go.cpu.state` | `gc`, `scavenge`, `user` (Go code, Piri's own work) or `idle` (CPU within `GOMAXPROCS` that nothing used) |
+| `go.cpu.detailed_state` | The runtime's finer class: `gc/mark/assist` (GC work charged to the goroutines that allocate, such as request handlers), `gc/mark/dedicated`, `gc/mark/idle`, `gc/pause`, `scavenge/assist`, `scavenge/background`, `user`, `idle` |
+| `go.memory.type` | `stack` or `other` |
+| `go.memory.detailed_type` | The runtime's memory class: `heap/objects` is the heap's live and not yet swept objects; `heap/free`, `heap/unused`, `heap/stacks`, `os-stacks`, `metadata/*`, `profiling/buckets` and `other` make up the rest |
+
+The two histograms carry the Go runtime's own buckets, about 160 each, so they
+add about 330 series per Piri.
+
 ### Job Queue Metrics
 
 Track task execution in internal job queues:
@@ -161,6 +204,9 @@ for an example alert.
 | <nobr>`piri_pdp_commp_claimed_blobs`</nobr>               | Gauge     | count | Blobs whose CommP task is running or waiting for a slot      |
 | <nobr>`piri_pdp_commp_claimed_blobs_oldest_seconds`</nobr> | Gauge    | s     | How long the oldest of those has been past the delay         |
 | <nobr>`piri_pdp_commp_max_tasks`</nobr>                   | Gauge     | count | How many CommP tasks the node runs at once ([`max_tasks`](../configuration/pdp/aggregation/commp.md#max_tasks)) |
+| <nobr>`piri_pdp_commp_running_tasks`</nobr>               | Gauge     | count | CommP tasks running now; at `piri_pdp_commp_max_tasks` every slot is busy |
+| <nobr>`piri_pdp_commp_task_duration_seconds`</nobr>       | Histogram | s     | How long a CommP task run took, by `outcome`; buckets at 10ms, 50ms, 100ms, 250ms, 500ms, 1s, 2.5s, 5s, 10s, 30s, 1m and 5m |
+| <nobr>`piri_pdp_commp_hashed_bytes`</nobr>                | Counter   | bytes | Bytes read by the CommP hasher, from CommP tasks and `pdp/info`. A blob whose CommP is already known, or whose digest is its CommP, adds nothing |
 | <nobr>`piri_pdp_pipeline_cancelled`</nobr>                | Counter   | count | Pipeline rows the removal sweep cancelled before aggregation |
 | <nobr>`piri_pdp_pipeline_cancelled_age_seconds`</nobr>    | Histogram | s     | Age of a cancelled row since the blob's acceptance; buckets at 1m, 5m, 15m, 30m, 1h, 2h, 6h, 1d and 7d |
 | <nobr>`piri_pdp_aggregated_blobs`</nobr>                  | Gauge     | count | Blobs folded into an aggregate whose root has not been added on chain |
@@ -171,6 +217,7 @@ for an example alert.
 | Label | Description |
 |-------|-------------|
 | `stage` | `before_commp` when the blob's CommP was never computed (the delay saved it), `after_commp` when it was computed but not yet aggregated (`piri_pdp_pipeline_cancelled*`) |
+| `outcome` | `ok` when the task recorded the blob's CommP and handed the row on, `skipped` when there was nothing to compute (the row was cancelled, or an earlier attempt recorded the CommP), `error` when the run failed and will be retried (`piri_pdp_commp_task_duration_seconds`) |
 
 ### IPNI Publishing Metrics
 
@@ -311,6 +358,7 @@ insecure = true
 Connect your Prometheus datasource and create dashboards using the metrics above. Key metrics to monitor:
 
 - **System health**: `system_cpu_utilization`, `system_memory_used_bytes`, `piri_datadir_free_bytes`
+- **CPU use**: `go.cpu.time` by `go.cpu.state`, `piri_pdp_commp_running_tasks` against `piri_pdp_commp_max_tasks`
 - **Job queue health**: `active_jobs`, `failed_jobs`, `job_duration`
 - **API performance**: `http.server.request.duration` (p95, p99)
 

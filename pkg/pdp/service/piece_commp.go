@@ -50,7 +50,9 @@ func (p *PDPService) CalculateCommP(ctx context.Context, blob multihash.Multihas
 		}
 		defer readObj.Data.Close()
 
-		pieceCID, paddedSize, err := doCommp(blob, readObj.Data, uint64(readObj.Size))
+		data := &countingReader{r: readObj.Data}
+		pieceCID, paddedSize, err := doCommp(blob, data, uint64(readObj.Size))
+		p.commPHashed.record(ctx, data.n)
 		if err != nil {
 			return types.CalculateCommPResponse{}, err
 		}
