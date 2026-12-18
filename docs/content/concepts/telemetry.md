@@ -231,6 +231,21 @@ failing shows up.
 | <nobr>`ipni_pending_adverts`</nobr>                | Gauge |      | Advertisements queued and not yet published  |
 | <nobr>`ipni_pending_adverts_oldest_seconds`</nobr> | Gauge | s    | Age of the oldest advertisement still queued |
 
+### Piece Upload Metrics
+
+Uploads of piece data (`PUT /pdp/piece/upload/:uploadUUID`) in progress, from
+the moment the route takes the request until the bytes are hashed and written
+to the blob store. With the S3 blob store, each upload in progress holds the
+client's part buffers, up to 64 MiB (4 parts of 16 MiB), so the count times
+64 MiB accounts for most of a busy node's heap. The count is the upload rate
+times how long each upload takes: a count that grows while the rate stays flat
+means uploads are slowing down. The HTTP server metrics below have no count of
+requests in progress.
+
+| Metric | Type | Unit | Description |
+|--------|------|------|-------------|
+| <nobr>`piri_pdp_piece_uploads_in_progress`</nobr> | UpDownCounter | count | Piece uploads the node is receiving and storing now |
+
 ### HTTP Server Metrics
 
 Standard OpenTelemetry HTTP instrumentation:

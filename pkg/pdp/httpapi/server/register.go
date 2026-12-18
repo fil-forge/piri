@@ -8,6 +8,7 @@ import (
 	logging "github.com/ipfs/go-log/v2"
 	echojwt "github.com/labstack/echo-jwt/v5"
 	"github.com/labstack/echo/v5"
+	"go.opentelemetry.io/otel"
 
 	"github.com/fil-forge/piri/pkg/config/app"
 	"github.com/fil-forge/piri/pkg/pdp/piecesize"
@@ -27,6 +28,8 @@ type PDPHandler struct {
 	Service       *service.PDPService
 	jwtMiddleware echo.MiddlewareFunc
 	pieceSize     piecesize.Policy
+	// uploads counts the piece uploads in progress; nil counts nothing.
+	uploads *uploadMetrics
 }
 
 func NewPDPHandler(service *service.PDPService, identity app.IdentityConfig, pieceSize piecesize.Policy) (*PDPHandler, error) {
@@ -38,10 +41,16 @@ func NewPDPHandler(service *service.PDPService, identity app.IdentityConfig, pie
 		SigningMethod: jwt.SigningMethodEdDSA.Alg(),
 	})
 
+	uploads, err := newUploadMetrics(otel.GetMeterProvider().Meter("github.com/fil-forge/piri/pkg/pdp/httpapi/server"))
+	if err != nil {
+		return nil, err
+	}
+
 	return &PDPHandler{
 		Service:       service,
 		jwtMiddleware: jwtMiddleware,
 		pieceSize:     pieceSize,
+		uploads:       uploads,
 	}, nil
 }
 
@@ -92,7 +101,9 @@ func (p *PDPHandler) RegisterRoutes(e *echo.Echo) {
 
 	// /pdp/piece
 	authenticated.POST(PiecePrefix, p.handlePreparePiece)
-	pdpGroup.PUT(path.Join(PiecePrefix, "/upload/:uploadUUID"), p.handlePieceUpload, p.limitUploadBody)
+	// trackUploadInProgress goes first, so it counts the upload until the
+	// handler has stored it, refusals by limitUploadBody included.
+	pdpGroup.PUT(path.Join(PiecePrefix, "/upload/:uploadUUID"), p.handlePieceUpload, p.uploads.trackUploadInProgress, p.limitUploadBody)
 	authenticated.GET(PiecePrefix, p.handleFindPiece)
 
 	// /pdp/provider

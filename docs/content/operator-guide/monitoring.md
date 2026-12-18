@@ -84,6 +84,7 @@ Piri emits OpenTelemetry metrics and traces for detailed observability.
 | `piri_pdp_commp_running_tasks` | CommP tasks running now; at `piri_pdp_commp_max_tasks`, every CommP slot is busy |
 | `piri_pdp_commp_task_duration_seconds` | How long a CommP task takes, by outcome |
 | `piri_pdp_commp_hashed_bytes` | Bytes the CommP hasher read, the CPU cost behind CommP |
+| `piri_pdp_piece_uploads_in_progress` | Piece uploads being received and stored now; with the S3 blob store each holds up to 64 MiB of buffers |
 | `piri_pdp_pipeline_cancelled` | Blobs removed before aggregation, by whether their CommP had been computed |
 | `piri_pdp_aggregated_blobs` | Blobs aggregated but not yet added on chain |
 | `piri_pdp_aggregated_blobs_oldest_seconds` | How long ago the oldest of those was aggregated (should stay under about 5 minutes) |
@@ -153,6 +154,26 @@ rate(piri_pdp_commp_hashed_bytes_total{job="forge/piri"}[5m])
 The last query divides by the time of CommP tasks only, while
 `piri_pdp_commp_hashed_bytes` also counts the hashing `pdp/info` does for a
 client, so it reads high while `pdp/info` hashes.
+
+### Memory Use
+
+Most of a busy node's heap is the write buffers of the piece uploads in
+progress: with the S3 blob store, up to 64 MiB per upload (4 parts of 16 MiB).
+The number in progress is the upload rate times how long each takes, so it
+grows when uploads slow down, before the memory does.
+
+```promql
+# Piece uploads in progress.
+piri_pdp_piece_uploads_in_progress{job="forge/piri"}
+
+# The heap those uploads hold at most, in bytes, with the S3 blob store.
+piri_pdp_piece_uploads_in_progress{job="forge/piri"} * 64 * 1024 * 1024
+
+# Mean upload time, in seconds: uploads in progress over uploads completed
+# per second (Little's law).
+piri_pdp_piece_uploads_in_progress{job="forge/piri"}
+  / sum by (job, instance) (rate(http_server_request_duration_seconds_count{job="forge/piri", http_route="/pdp/piece/upload/:uploadUUID"}[5m]))
+```
 
 ### Setting Up Metrics Collection
 
