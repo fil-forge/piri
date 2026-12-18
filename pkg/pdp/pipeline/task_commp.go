@@ -11,6 +11,7 @@ import (
 	"github.com/filecoin-project/curio/harmony/resources"
 	"github.com/filecoin-project/curio/harmony/taskhelp"
 	"github.com/multiformats/go-multihash"
+	"go.opentelemetry.io/otel"
 
 	"github.com/fil-forge/piri/pkg/config/app"
 	"github.com/fil-forge/piri/pkg/pdp/aggregation/commp"
@@ -55,15 +56,20 @@ type CommPTask struct {
 	agg      *AggregateTask
 	policy   commp.Policy
 	maxTasks int
+	metrics  *commpTaskMetrics
 
 	add promise.Promise[harmonytask.AddTaskFunc]
 }
 
-func NewCommPTask(db *harmonydb.DB, api types.PieceAPI, agg *AggregateTask, policy commp.Policy, cfg app.CommpConfig) *CommPTask {
+func NewCommPTask(db *harmonydb.DB, api types.PieceAPI, agg *AggregateTask, policy commp.Policy, cfg app.CommpConfig) (*CommPTask, error) {
 	procs := runtime.GOMAXPROCS(0)
 	maxTasks := commp.MaxTasks(cfg.MaxTasks, procs)
 	log.Infow("commp task concurrency", "max_tasks", maxTasks, "configured_max_tasks", cfg.MaxTasks, "gomaxprocs", procs)
-	return &CommPTask{db: db, api: api, agg: agg, policy: policy, maxTasks: maxTasks}
+	metrics, err := newCommPTaskMetrics(otel.GetMeterProvider().Meter("github.com/fil-forge/piri/pkg/pdp/pipeline"))
+	if err != nil {
+		return nil, err
+	}
+	return &CommPTask{db: db, api: api, agg: agg, policy: policy, maxTasks: maxTasks, metrics: metrics}, nil
 }
 
 // delaySeconds is the current delay as the seconds argument of the claim
@@ -88,6 +94,12 @@ func (t *CommPTask) spawn(ctx context.Context, blob multihash.Multihash) {
 }
 
 func (t *CommPTask) Do(ctx context.Context, taskID harmonytask.TaskID, stillOwned func() bool) (done bool, err error) {
+	finish := t.metrics.start(ctx)
+	// Every return that is not a failure sets its outcome, so a run that
+	// errors or panics is recorded as an error.
+	outcome := commpOutcomeError
+	defer func() { finish(outcome) }()
+
 	var rows []struct {
 		Blob  []byte  `db:"digest"`
 		Commp *string `db:"commp"`
@@ -99,6 +111,7 @@ func (t *CommPTask) Do(ctx context.Context, taskID harmonytask.TaskID, stillOwne
 	}
 	if len(rows) == 0 {
 		// Row cancelled by the removal sweep (or never claimed): nothing to do.
+		outcome = commpOutcomeSkipped
 		return true, nil
 	}
 	// A commp_task_id claims exactly one row: digest is the table's primary
@@ -107,7 +120,8 @@ func (t *CommPTask) Do(ctx context.Context, taskID harmonytask.TaskID, stillOwne
 	// the extras, since a claimed commp_task_id is never cleared.
 	blob := multihash.Multihash(rows[0].Blob)
 
-	if rows[0].Commp == nil {
+	hashed := rows[0].Commp == nil
+	if hashed {
 		res, err := t.api.CalculateCommP(ctx, blob)
 		if err != nil {
 			return false, fmt.Errorf("calculating commp for %s: %w", blob.String(), err)
@@ -143,6 +157,10 @@ func (t *CommPTask) Do(ctx context.Context, taskID harmonytask.TaskID, stillOwne
 	// Handoff: spawn the aggregation task for this piece. Dedup on
 	// agg_task_id; if the row vanished (cancelled) this is a rollback-noop.
 	t.agg.spawn(ctx, blob)
+	outcome = commpOutcomeSkipped
+	if hashed {
+		outcome = commpOutcomeOK
+	}
 	return true, nil
 }
 
