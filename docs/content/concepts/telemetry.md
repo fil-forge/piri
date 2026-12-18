@@ -236,9 +236,10 @@ failing shows up.
 
 Uploads of piece data (`PUT /pdp/piece/upload/:uploadUUID`) in progress, from
 the moment the route takes the request until the bytes are hashed and written
-to the blob store. With the S3 blob store, each upload in progress holds the
-client's part buffers, up to 64 MiB (4 parts of 16 MiB), so the count times
-64 MiB accounts for most of a busy node's heap. The count is the upload rate
+to the blob store. With the S3 blob store, an upload of over 16 MiB holds the
+client's part buffers, 16 MiB (2 parts of 8 MiB), and a smaller one goes up in
+a single streaming PUT with no part buffer. The count times 16 MiB is the most
+part-buffer memory the uploads in progress can hold. The count is the upload rate
 times how long each upload takes: a count that grows while the rate stays flat
 means uploads are slowing down. The HTTP server metrics below have no count of
 requests in progress.
