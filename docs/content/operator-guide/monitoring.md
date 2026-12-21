@@ -88,6 +88,8 @@ Piri emits OpenTelemetry metrics and traces for detailed observability.
 | `piri_pdp_pipeline_cancelled` | Blobs removed before aggregation, by whether their CommP had been computed |
 | `piri_pdp_aggregated_blobs` | Blobs aggregated but not yet added on chain |
 | `piri_pdp_aggregated_blobs_oldest_seconds` | How long ago the oldest of those was aggregated (should stay under about 5 minutes) |
+| `piri_pdp_pending_removal_retained_bytes` | Bytes of removed blobs still stored and proven because their aggregate holds a live blob; what aggregation costs in storage, not a fault |
+| `piri_pdp_root_deletions_scheduled` | Aggregates sent for on-chain deletion once every blob in them was removed; counts sends, not confirmed deletions, so a failed deletion counts again |
 | `system_cpu_utilization` | CPU usage |
 | `system_memory_used_bytes` | Memory usage |
 | `go.cpu.time` | CPU time the Go runtime spent, by state: `gc` is garbage collection, `user` is Piri's own code |

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"math/big"
 	"slices"
@@ -590,6 +591,180 @@ func TestSweep_LiveSubPieceRetained(t *testing.T) {
 	require.Len(t, sent, 1)
 	_, err = w.bs.Get(t.Context(), blobA)
 	require.NoError(t, err, "bytes retained until the deletion is confirmed")
+}
+
+// sweepMetrics points w's removal metrics at a manual reader, and returns a
+// collect that reads one of them, reporting whether it was ever recorded.
+func (w *removalWorld) sweepMetrics(t *testing.T) (collect func(name string) (value int64, recorded bool)) {
+	t.Helper()
+	reader := sdkmetric.NewManualReader()
+	provider := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
+	t.Cleanup(func() { _ = provider.Shutdown(context.Background()) })
+	removals, err := newRemovalMetrics(provider.Meter("test"))
+	require.NoError(t, err)
+	w.svc.removals = removals
+	return func(name string) (int64, bool) {
+		t.Helper()
+		var rm metricdata.ResourceMetrics
+		require.NoError(t, reader.Collect(t.Context(), &rm))
+		for _, sm := range rm.ScopeMetrics {
+			for _, m := range sm.Metrics {
+				if m.Name != name {
+					continue
+				}
+				var points []metricdata.DataPoint[int64]
+				switch data := m.Data.(type) {
+				case metricdata.Gauge[int64]:
+					points = data.DataPoints
+				case metricdata.Sum[int64]:
+					points = data.DataPoints
+				default:
+					t.Fatalf("%s: unexpected data %T", name, m.Data)
+				}
+				require.Len(t, points, 1, name)
+				return points[0].Value, true
+			}
+		}
+		return 0, false
+	}
+}
+
+const (
+	retainedBytesMetric      = "piri_pdp_pending_removal_retained_bytes"
+	deletionsScheduledMetric = "piri_pdp_root_deletions_scheduled"
+)
+
+// seedSharedRoot aggregates two blobs under one root, piece 7, and returns
+// them.
+func (w *removalWorld) seedSharedRoot(t *testing.T) (blobA, blobB multihash.Multihash) {
+	t.Helper()
+	blobA, blobB = mustMultihash(t, "blob-a"), mustMultihash(t, "blob-b")
+	commpA2, commpA1 := testPiece(t, "piece-a")
+	commpB2, commpB1 := testPiece(t, "piece-b")
+	_, rootV1 := testPiece(t, "root-ab")
+	require.NoError(t, w.bs.Put(t.Context(), blobA, 5, bytes.NewReader([]byte("dataA"))))
+	require.NoError(t, w.bs.Put(t.Context(), blobB, 5, bytes.NewReader([]byte("dataB"))))
+	w.seedMapping(t, blobA, commpA2, commpA1)
+	w.seedMapping(t, blobB, commpB2, commpB1)
+	w.seedPieceRow(t, 7, rootV1, commpA1, 0, w.seedParkedChain(t, commpA2))
+	w.seedPieceRow(t, 7, rootV1, commpB1, 1024, w.seedParkedChain(t, commpB2))
+	return blobA, blobB
+}
+
+// seedSecondRootOfA aggregates seedSharedRoot's blob A again, under root
+// piece 8, beside a live sub-piece of another blob that is never released.
+func (w *removalWorld) seedSecondRootOfA(t *testing.T) {
+	t.Helper()
+	_, commpA1 := testPiece(t, "piece-a")
+	commpC2, commpC1 := testPiece(t, "piece-c")
+	_, rootV1 := testPiece(t, "root-ac")
+	ref := w.seedParkedChain(t, commpC2)
+	w.seedPieceRow(t, 8, rootV1, commpA1, 0, ref)
+	w.seedPieceRow(t, 8, rootV1, commpC1, 1024, ref)
+}
+
+func TestSweep_ReportsTheReleasedBytesARootWithALiveSubPieceKeeps(t *testing.T) {
+	w := setupRemovalTest(t)
+	collect := w.sweepMetrics(t)
+	blobA, _ := w.seedSharedRoot(t)
+	require.NoError(t, w.svc.RemovePiece(t.Context(), blobA))
+
+	require.NoError(t, w.svc.processPendingRemovals(t.Context(), noopChain))
+
+	retained, recorded := collect(retainedBytesMetric)
+	require.True(t, recorded)
+	require.Equal(t, int64(1024), retained, "the padded size seedPieceRow writes")
+}
+
+func TestSweep_CountsTheBytesOfASubPieceTwoKeptRootsHoldOnce(t *testing.T) {
+	w := setupRemovalTest(t)
+	collect := w.sweepMetrics(t)
+	blobA, _ := w.seedSharedRoot(t)
+	w.seedSecondRootOfA(t)
+	require.NoError(t, w.svc.RemovePiece(t.Context(), blobA))
+
+	require.NoError(t, w.svc.processPendingRemovals(t.Context(), noopChain))
+
+	retained, recorded := collect(retainedBytesMetric)
+	require.True(t, recorded)
+	require.Equal(t, int64(1024), retained, "blob A's 1024 bytes, once")
+}
+
+func TestSweep_CountsTheBytesAKeptRootHoldsWhileAnotherRootsDeletionIsInFlight(t *testing.T) {
+	w := setupRemovalTest(t)
+	collect := w.sweepMetrics(t)
+	blobA, _ := w.seedSharedRoot(t)
+	_, commpA1 := testPiece(t, "piece-a")
+	commpD2, _ := testPiece(t, "piece-d")
+	_, rootV1 := testPiece(t, "root-a")
+	w.seedPieceRow(t, 9, rootV1, commpA1, 0, w.seedParkedChain(t, commpD2))
+	_, err := w.db.Exec(t.Context(), `UPDATE pdp_data_set_pieces SET rm_message_hash = '0xdead' WHERE piece_id = 9`)
+	require.NoError(t, err)
+	require.NoError(t, w.svc.RemovePiece(t.Context(), blobA))
+
+	require.NoError(t, w.svc.processPendingRemovals(t.Context(), noopChain))
+
+	retained, recorded := collect(retainedBytesMetric)
+	require.True(t, recorded)
+	require.Equal(t, int64(1024), retained, "blob A's bytes in root 7, which blob B keeps")
+}
+
+func TestSweep_ReportsNoRetainedBytesOnceEverySubPieceOfTheRootIsReleased(t *testing.T) {
+	w := setupRemovalTest(t)
+	collect := w.sweepMetrics(t)
+	blobA, blobB := w.seedSharedRoot(t)
+	require.NoError(t, w.svc.RemovePiece(t.Context(), blobA))
+	require.NoError(t, w.svc.RemovePiece(t.Context(), blobB))
+
+	require.NoError(t, w.svc.processPendingRemovals(t.Context(), noopChain))
+
+	retained, recorded := collect(retainedBytesMetric)
+	require.True(t, recorded)
+	require.Zero(t, retained)
+}
+
+func TestSweep_ReportsNoRetainedBytesWithNothingPending(t *testing.T) {
+	w := setupRemovalTest(t)
+	collect := w.sweepMetrics(t)
+	w.seedSharedRoot(t)
+
+	require.NoError(t, w.svc.processPendingRemovals(t.Context(), noopChain))
+
+	retained, recorded := collect(retainedBytesMetric)
+	require.True(t, recorded)
+	require.Zero(t, retained)
+}
+
+func TestSweep_CountsARootDeletionScheduledOnceEverySubPieceIsReleased(t *testing.T) {
+	w := setupRemovalTest(t)
+	collect := w.sweepMetrics(t)
+	blobA, blobB := w.seedSharedRoot(t)
+	require.NoError(t, w.svc.RemovePiece(t.Context(), blobA))
+	require.NoError(t, w.svc.RemovePiece(t.Context(), blobB))
+
+	require.NoError(t, w.svc.processPendingRemovals(t.Context(), noopChain))
+
+	scheduled, recorded := collect(deletionsScheduledMetric)
+	require.True(t, recorded)
+	require.Equal(t, int64(1), scheduled)
+}
+
+func TestSweep_CountsNoRootDeletionWhenSchedulingItFails(t *testing.T) {
+	w := setupRemovalTest(t)
+	collect := w.sweepMetrics(t)
+	blobA, blobB := w.seedSharedRoot(t)
+	require.NoError(t, w.svc.RemovePiece(t.Context(), blobA))
+	require.NoError(t, w.svc.RemovePiece(t.Context(), blobB))
+	errSend := errors.New("any send failure")
+	failingChain := removalChain{
+		send: func(context.Context, uint64, []uint64) (common.Hash, error) { return common.Hash{}, errSend },
+		head: testChainHead,
+	}
+
+	require.ErrorIs(t, w.svc.processPendingRemovals(t.Context(), failingChain), errSend)
+
+	_, recorded := collect(deletionsScheduledMetric)
+	require.False(t, recorded, "no deletion was scheduled")
 }
 
 // TestSweep_FinalizesAfterRemovalConfirmed: once NextProvingPeriod confirms
