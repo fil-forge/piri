@@ -77,6 +77,9 @@ type PDPService struct {
 	// commPHashed counts the bytes the commP hasher reads; nil records
 	// nothing.
 	commPHashed *commPHashMetrics
+	// removals records what removals of aggregated blobs cost; nil records
+	// nothing.
+	removals *removalMetrics
 
 	name string
 
@@ -139,6 +142,10 @@ func New(
 	if err != nil {
 		return nil, err
 	}
+	removals, err := newRemovalMetrics(meter)
+	if err != nil {
+		return nil, err
+	}
 	return &PDPService{
 		cfg:              cfg,
 		id:               id,
@@ -147,6 +154,7 @@ func New(
 		db:               db,
 		cancels:          cancels,
 		commPHashed:      commPHashed,
+		removals:         removals,
 		name:             types.ServiceLabel,
 		pieceResolver:    resolver,
 		pieceReader:      reader,
