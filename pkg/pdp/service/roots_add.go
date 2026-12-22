@@ -605,8 +605,9 @@ func (p *PDPService) AddRoots(ctx context.Context, id uint64, request []types.Ro
 	}
 
 	// Step 10: Wait for the transaction to be confirmed on chain
-	// This prevents the race condition where multiple parallel AddRoots calls
-	// all read the same nextPieceId but only one can succeed.
+	// The caller retires its rows once this returns, so it has to know that the
+	// transaction landed. Parallel AddRoots calls do not conflict: the sender
+	// orders wallet nonces, and piece IDs come from each receipt.
 	// Rows were written with the lowercased hash, so wait on that form.
 	confirmHash := common.HexToHash(txHashLower)
 	log.Infow("waiting for AddRoots transaction confirmation", "txHash", txHashLower, "proofSetID", id, "waitDuration", waitDuration)

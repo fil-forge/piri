@@ -47,10 +47,13 @@ const (
 	AggregatorMinAggregateSize Key = "pdp.aggregation.aggregator.min_aggregate_size"
 )
 
-// PDP Aggregation - Manager (these are dynamic - can change at runtime)
+// PDP Aggregation - Manager (poll_interval and batch_size are dynamic - can
+// change at runtime)
 const (
-	ManagerPollInterval       Key = "pdp.aggregation.manager.poll_interval"
-	ManagerBatchSize          Key = "pdp.aggregation.manager.batch_size"
+	ManagerPollInterval Key = "pdp.aggregation.manager.poll_interval"
+	ManagerBatchSize    Key = "pdp.aggregation.manager.batch_size"
+	// ManagerMaxTasks is read at start, unlike the two above.
+	ManagerMaxTasks           Key = "pdp.aggregation.manager.max_tasks"
 	ManagerJobQueueWorkers    Key = "pdp.aggregation.manager.job_queue.workers"
 	ManagerJobQueueRetries    Key = "pdp.aggregation.manager.job_queue.retries"
 	ManagerJobQueueRetryDelay Key = "pdp.aggregation.manager.job_queue.retry_delay"
@@ -94,6 +97,7 @@ var defaultValues = map[Key]any{
 
 	ManagerPollInterval:       30 * time.Second,
 	ManagerBatchSize:          10,
+	ManagerMaxTasks:           app.DefaultAddRootsMaxTasks,
 	ManagerJobQueueWorkers:    3,
 	ManagerJobQueueRetries:    50,
 	ManagerJobQueueRetryDelay: time.Minute,

@@ -8,12 +8,14 @@ import (
 	"github.com/stretchr/testify/require"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
+
+	"github.com/fil-forge/piri/pkg/config/app"
 )
 
 func newTestAddRootsTask(t *testing.T) *AddRootsTask {
 	t.Helper()
 	p := newTestPipeline(t)
-	return NewAddRootsTask(p.db, nil, nil, nil, nil)
+	return NewAddRootsTask(p.db, nil, nil, nil, nil, app.DefaultAggregateManagerConfig())
 }
 
 // insertPipelineRow adds a blob accepted acceptedAgo ago, folded into an

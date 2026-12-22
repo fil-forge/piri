@@ -4,6 +4,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"math"
 	"math/big"
 	"math/bits"
 	"net/url"
@@ -385,8 +386,12 @@ type AggregateManagerConfig struct {
 	// PollInterval is how often the aggregation manager flushes its buffer.
 	PollInterval time.Duration `mapstructure:"poll_interval" toml:"poll_interval,omitempty"`
 	// MaxBatchSize is the maximum number of aggregates per batch submission.
-	BatchSize uint           `mapstructure:"batch_size" toml:"batch_size,omitempty"`
-	JobQueue  JobQueueConfig `mapstructure:"job_queue" toml:"job_queue,omitempty"`
+	BatchSize uint `mapstructure:"batch_size" toml:"batch_size,omitempty"`
+	// MaxTasks is how many AddRoots transactions the node has in flight at
+	// once: each PDPAddRoots task sends one and waits for it to confirm. Zero
+	// (the key absent) means the default.
+	MaxTasks uint           `mapstructure:"max_tasks" toml:"max_tasks,omitzero"`
+	JobQueue JobQueueConfig `mapstructure:"job_queue" toml:"job_queue,omitempty"`
 }
 
 func (a AggregateManagerConfig) ToAppConfig() (app.AggregateManagerConfig, error) {
@@ -396,6 +401,16 @@ func (a AggregateManagerConfig) ToAppConfig() (app.AggregateManagerConfig, error
 	if a.PollInterval == 0 {
 		return app.AggregateManagerConfig{}, fmt.Errorf("poll_interval must be greater than zero")
 	}
+	maxTasks := a.MaxTasks
+	if maxTasks == 0 {
+		maxTasks = app.DefaultAddRootsMaxTasks
+	}
+	// viper wraps a negative number in the file to a huge uint. Converted to
+	// an int it would be negative again, which the task engine reads as no
+	// limit.
+	if maxTasks > math.MaxInt32 {
+		return app.AggregateManagerConfig{}, fmt.Errorf("invalid pdp.aggregation.manager.max_tasks: %d", int64(maxTasks))
+	}
 
 	jqcfg, err := a.JobQueue.ToAppConfig()
 	if err != nil {
@@ -404,6 +419,7 @@ func (a AggregateManagerConfig) ToAppConfig() (app.AggregateManagerConfig, error
 	return app.AggregateManagerConfig{
 		PollInterval: a.PollInterval,
 		BatchSize:    a.BatchSize,
+		MaxTasks:     maxTasks,
 		JobQueue:     jqcfg,
 	}, nil
 }
