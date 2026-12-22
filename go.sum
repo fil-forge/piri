@@ -608,8 +608,8 @@ github.com/filecoin-project/go-f3 v0.8.14 h1:OoQ3AyEF9SKld8K0ykNBekIWIi+9AR0zFh4
 github.com/filecoin-project/go-f3 v0.8.14/go.mod h1:AHR9QP/aake9TVpYSKK+SdcaMLKSui/FDBJ+O6m2BA4=
 github.com/filecoin-project/go-fil-commcid v0.3.1 h1:4EfxpHSlvtkOqa9weG2Yt5kxFmPib2xU7Uc9Lbqk7fs=
 github.com/filecoin-project/go-fil-commcid v0.3.1/go.mod h1:z7Ssf8d7kspF9QRAVHDbZ+43JK4mkhbGH5lyph1TnKY=
-github.com/filecoin-project/go-fil-commp-hashhash v0.5.1-0.20261217130608-62482743c545 h1:jHMaNoJoHU0JH0qRY2jQflm2XOEXBXt/EjuyjSVZQCc=
-github.com/filecoin-project/go-fil-commp-hashhash v0.5.1-0.20261217130608-62482743c545/go.mod h1:1dbxu/Fb7teMRDeqLUPF7gUJVn1QSuLnR6gfwA7FYtQ=
+github.com/filecoin-project/go-fil-commp-hashhash v0.5.1-0.20261221220745-c435282775ba h1:wTf6RaprBi6IG9+PrMxn31B+ZGIoyzkluCoBmTxYigQ=
+github.com/filecoin-project/go-fil-commp-hashhash v0.5.1-0.20261221220745-c435282775ba/go.mod h1:1dbxu/Fb7teMRDeqLUPF7gUJVn1QSuLnR6gfwA7FYtQ=
 github.com/filecoin-project/go-hamt-ipld v0.1.5 h1:uoXrKbCQZ49OHpsTCkrThPNelC4W3LPEk0OrS/ytIBM=
 github.com/filecoin-project/go-hamt-ipld v0.1.5/go.mod h1:6Is+ONR5Cd5R6XZoCse1CWaXZc0Hdb/JeX+EQCQzX24=
 github.com/filecoin-project/go-hamt-ipld/v2 v2.0.0 h1:b3UDemBYN2HNfk3KOXNuxgTTxlWi3xVvbQP0IT38fvM=
