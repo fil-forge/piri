@@ -142,8 +142,12 @@ type AggregateManagerConfig struct {
 	PollInterval time.Duration
 	// MaxBatchSize is the maximum number of aggregates per batch submission.
 	BatchSize uint
-	JobQueue  JobQueueConfig
+	// MaxTasks is how many PDPAddRoots tasks run at once. Each sends one
+	// AddRoots transaction and waits for it to confirm.
+	MaxTasks uint
+	JobQueue JobQueueConfig
 }
+
 type JobQueueConfig struct {
 	// The number of jobs the queue can process in parallel.
 	Workers uint
@@ -162,11 +166,16 @@ func DefaultJobQueueConfig() JobQueueConfig {
 	}
 }
 
+// DefaultAddRootsMaxTasks is how many PDPAddRoots tasks run at once when the
+// config does not say.
+const DefaultAddRootsMaxTasks uint = 3
+
 // DefaultAggregateManagerConfig returns an AggregateManagerConfig with sensible defaults.
 func DefaultAggregateManagerConfig() AggregateManagerConfig {
 	return AggregateManagerConfig{
 		PollInterval: 30 * time.Second,
 		BatchSize:    10,
+		MaxTasks:     DefaultAddRootsMaxTasks,
 		JobQueue: JobQueueConfig{
 			Workers:    3,
 			Retries:    50,

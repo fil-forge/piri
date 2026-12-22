@@ -12,6 +12,7 @@ import (
 	"github.com/filecoin-project/curio/harmony/taskhelp"
 	"github.com/ipfs/go-cid"
 
+	"github.com/fil-forge/piri/pkg/config/app"
 	"github.com/fil-forge/piri/pkg/pdp/aggregation/manager"
 	aggtypes "github.com/fil-forge/piri/pkg/pdp/aggregation/types"
 	"github.com/fil-forge/piri/pkg/pdp/promise"
@@ -31,6 +32,7 @@ type AddRootsTask struct {
 	proofSet pdptypes.ProofSetIDProvider
 	accepter *manager.PieceAcceptor
 	cfg      manager.ConfigProvider
+	maxTasks int
 
 	add promise.Promise[harmonytask.AddTaskFunc]
 
@@ -44,8 +46,12 @@ func NewAddRootsTask(
 	proofSet pdptypes.ProofSetIDProvider,
 	accepter *manager.PieceAcceptor,
 	cfg manager.ConfigProvider,
+	managerCfg app.AggregateManagerConfig,
 ) *AddRootsTask {
-	return &AddRootsTask{db: db, api: api, proofSet: proofSet, accepter: accepter, cfg: cfg}
+	return &AddRootsTask{
+		db: db, api: api, proofSet: proofSet, accepter: accepter, cfg: cfg,
+		maxTasks: int(managerCfg.MaxTasks),
+	}
 }
 
 func (t *AddRootsTask) Do(ctx context.Context, taskID harmonytask.TaskID, stillOwned func() bool) (done bool, err error) {
@@ -173,10 +179,10 @@ func (t *AddRootsTask) CanAccept(ids []harmonytask.TaskID, engine *harmonytask.T
 
 func (t *AddRootsTask) TypeDetails() harmonytask.TaskTypeDetails {
 	return harmonytask.TaskTypeDetails{
-		Max:  taskhelp.Max(3), // matches the previous manager queue's 3 workers
+		Max:  taskhelp.Max(t.maxTasks),
 		Name: AddRootsTaskName,
 		Cost: resources.Resources{
-			Cpu: 1,
+			Cpu: 0, // nearly all of a task is waiting for its transaction
 			Ram: 64 << 20,
 		},
 		MaxFailures: 50,

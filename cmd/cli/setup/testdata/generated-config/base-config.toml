@@ -85,6 +85,7 @@ retry_delay = "8s"
 [pdp.aggregation.manager]
 poll_interval = "41s"
 batch_size = 23
+max_tasks = 6
 
 [pdp.aggregation.manager.job_queue]
 workers = 99

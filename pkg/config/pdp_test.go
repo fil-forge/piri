@@ -8,6 +8,7 @@ import (
 
 	"github.com/BurntSushi/toml"
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/spf13/viper"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -232,6 +233,33 @@ func TestCommpConfig_MaxTasks(t *testing.T) {
 		var buf bytes.Buffer
 		require.NoError(t, toml.NewEncoder(&buf).Encode(DefaultAggregationConfig().CommP))
 		assert.NotContains(t, buf.String(), "max_tasks")
+	})
+}
+
+// TestAggregateManagerConfig_MaxTasks pins that a configured value reaches the
+// app config, and that a config file from before the key existed gets three.
+func TestAggregateManagerConfig_MaxTasks(t *testing.T) {
+	for name, tc := range map[string]struct{ configured, want uint }{
+		"configured": {configured: 7, want: 7},
+		"absent":     {configured: 0, want: 3},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cfg := DefaultAggregationConfig()
+			cfg.Manager.MaxTasks = tc.configured
+			got, err := cfg.ToAppConfig()
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, got.Manager.MaxTasks)
+		})
+	}
+
+	t.Run("a negative value in the file is refused", func(t *testing.T) {
+		v := viper.New()
+		v.SetConfigType("toml")
+		require.NoError(t, v.ReadConfig(strings.NewReader("max_tasks = -1")))
+		cfg := DefaultAggregationConfig()
+		require.NoError(t, v.Unmarshal(&cfg.Manager))
+		_, err := cfg.ToAppConfig()
+		require.ErrorContains(t, err, "max_tasks")
 	})
 }
 

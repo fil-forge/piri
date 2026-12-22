@@ -447,19 +447,21 @@ next block and is confirmed one block later, and Piri checks for it every 5
 seconds. An attempt times out after eight epochs (4 minutes), and the task
 then retries.
 
-At most three `PDPAddRoots` tasks run at once, and each holds its slot until
-its transaction confirms, so one Piri adds about three batches a minute: 30
-roots a minute at the default `batch_size` of 10. Throughput scales with
-`batch_size`.
+At most [`max_tasks`](../configuration/pdp/aggregation/manager.md#max_tasks)
+`PDPAddRoots` tasks run at once, three by default, and each holds its slot until
+its transaction confirms. One Piri at the defaults adds about three batches a
+minute: 30 roots a minute at a `batch_size` of 10. Throughput scales with both
+settings.
 
 On a healthy node `piri_pdp_aggregated_blobs_oldest_seconds` stays under a
 `poll_interval` plus about a minute, 90 seconds at the defaults, and
 `piri_pdp_aggregated_blobs` rises and falls with each batch. An age that keeps
 growing means AddRoots has stopped: check the `PDPAddRoots` task's logs and
-Piri's chain RPC. If roots are still landing but the age climbs, aggregates are folded faster than three batches a minute; raise
+Piri's chain RPC. If roots are still landing but the age climbs, aggregates are folded faster than they are added; raise
 `batch_size` (1 to 500). It is dynamic, so set it at runtime with
 `piri client admin config set pdp.aggregation.manager.batch_size 50 --persist`,
-or at startup with `PIRI_PDP_AGGREGATION_MANAGER_BATCH_SIZE`.
+or at startup with `PIRI_PDP_AGGREGATION_MANAGER_BATCH_SIZE`. Once batches are
+full, raise `max_tasks` and restart.
 
 | Metric | Unit | Labels | What It Tells You |
 |--------|------|--------|-------------------|
@@ -589,7 +591,7 @@ Recommended alerts:
 | Disk space <5% free | Critical | Immediate action required |
 | Failed jobs accumulating | Warning | Check logs for root cause |
 | No `PDPv0_Prove` run finished in 1.5 proving periods (`piri_pdp_task_last_success_timestamp_seconds`) | Critical | Verify node is running and healthy |
-| An aggregated blob has waited over 10 minutes to be added on chain (`piri_pdp_aggregated_blobs_oldest_seconds`) | Warning | Check logs for the `PDPAddRoots` task and the chain RPC; raise `batch_size` if roots are landing but too slowly |
+| An aggregated blob has waited over 10 minutes to be added on chain (`piri_pdp_aggregated_blobs_oldest_seconds`) | Warning | Check logs for the `PDPAddRoots` task and the chain RPC; raise `batch_size`, then `max_tasks`, if roots are landing but too slowly |
 | A tenth of PDP database acquires waited for a connection over 15 minutes (`piri_pdp_db_pool_acquires_waited`) | Warning | Raise `pool_max_conns` on the Postgres URL |
 
 ## Regular Checks
