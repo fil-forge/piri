@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"hash"
+	"time"
 
 	commcid "github.com/filecoin-project/go-fil-commcid"
 	"github.com/hashicorp/go-multierror"
@@ -25,6 +26,10 @@ import (
 	"github.com/fil-forge/piri/pkg/store"
 	"github.com/fil-forge/piri/pkg/store/allocationstore/allocation"
 )
+
+// queueRemovalTimeout bounds queueing the removal of a failed upload's data,
+// which a retry of the upload waits for.
+const queueRemovalTimeout = 10 * time.Second
 
 // UploadPiece receives the data of an upload. The PUTs of one upload run one
 // at a time: a client retrying a PUT that is still being received waits for
@@ -135,11 +140,18 @@ func (p *PDPService) UploadPiece(ctx context.Context, pieceUpload types.PieceUpl
 		merr = multierror.Append(merr, err)
 
 		lg.Errorw("failed to persist database records for piece upload", "err", err)
-		// data is written to the blobstore before the metadata transaction; if the
-		// transaction fails we must delete it from the blobstore.
-		if delErr := p.blobstore.Delete(ctx, checkHash); delErr != nil {
-			lg.Errorw("failed to delete data from blobstore for failed upload", "err", delErr)
-			merr = multierror.Append(merr, delErr)
+		// The data is already at the key of its digest, which every upload of the
+		// same content shares, so it is queued for removal, which re-checks every
+		// claim first, and never deleted here. While this upload's own allocation
+		// stands it keeps the data too, for a retry or an accept; its reject or
+		// release queues the removal again. Expiry alone does not, so the data of
+		// an upload that is abandoned here stays. The request may be what failed
+		// the transaction, by being cancelled, so the removal is queued without
+		// it. If that fails as well, the data stays.
+		rmCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), queueRemovalTimeout)
+		defer cancel()
+		if rmErr := p.RemovePiece(rmCtx, checkHash); rmErr != nil {
+			merr = multierror.Append(merr, rmErr)
 		}
 		return merr.ErrorOrNil()
 	}
