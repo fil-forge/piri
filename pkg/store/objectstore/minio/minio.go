@@ -26,6 +26,13 @@ type Store struct {
 	keyPrefix string
 }
 
+// maxIdleConns is how many idle connections the store keeps to its endpoint.
+// minio-go's default keeps 16. One Put uploads up to four parts at a time and
+// one read is a HEAD and a GET, so a busy node runs well over 100 requests
+// at once: with 16 kept, most requests opened a connection, and prod spent
+// about 9% of Piri's CPU on TLS handshakes with its object store.
+const maxIdleConns = 512
+
 // Option configures a Store.
 type Option func(*Store)
 
@@ -45,6 +52,8 @@ func New(endpoint, bucket string, opts minio.Options, storeOpts ...Option) (*Sto
 		if err != nil {
 			return nil, fmt.Errorf("creating transport: %w", err)
 		}
+		tr.MaxIdleConns = maxIdleConns
+		tr.MaxIdleConnsPerHost = maxIdleConns
 		base = tr
 	}
 	opts.Transport = telemetry.NewTransport(base)
