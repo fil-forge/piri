@@ -53,6 +53,7 @@ var Module = fx.Module("curio-pdp",
 		provideSender,
 		provideS3PieceReader,
 		provideProofCache,
+		provideServiceProofCache,
 		checkRegistryWorker,
 
 		// Tasks — each collected into the engine's task group.
@@ -132,9 +133,19 @@ func provideS3PieceReader(store blobstore.Blobstore, resolver types.PieceResolve
 }
 
 // provideProofCache stores the proof cache layers in Piri's Postgres. The prove
-// task proves a sub-piece above 32 MiB padded only from its cached layer, and
-// the save-cache task builds that layer.
+// task proves a sub-piece above 32 MiB padded only from its cached layer. The
+// PDP service stores that layer when it parks the piece, and the save-cache
+// task builds it if it is missing or invalid.
 func provideProofCache(db *harmonydb.DB) pdpv0.ProofCacheStore { return newProofCacheStore(db) }
+
+func provideServiceProofCache(pc pdpv0.ProofCacheStore) service.ProofCacheStore { return pc }
+
+// The PDP service has to build the layer the save-cache task looks for: these
+// do not compile unless the two node sizes are equal.
+const (
+	_ = uint(service.ProofCacheNodeSize - pdpv0.PaddedReadSize)
+	_ = uint(pdpv0.PaddedReadSize - service.ProofCacheNodeSize)
+)
 
 // --- pdpv0 pipeline tasks ---
 

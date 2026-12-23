@@ -17,7 +17,7 @@ import (
 func TestDoCommp_ReportsEveryByteOfABlobWhoseCommPIsComputedAsHashed(t *testing.T) {
 	data := testutil.RandomBytes(t, 64<<10)
 
-	_, _, hashed, err := doCommp(randomMultihash(t, data), bytes.NewReader(data), uint64(len(data)))
+	_, _, hashed, _, err := doCommp(randomMultihash(t, data), bytes.NewReader(data), uint64(len(data)))
 	require.NoError(t, err)
 
 	require.EqualValues(t, len(data), hashed)
@@ -33,7 +33,7 @@ func TestDoCommp_ReportsNothingHashedForAPieceCIDBlob(t *testing.T) {
 	pieceMh, err := mh.Encode(digest, uint64(multicodec.Fr32Sha256Trunc254Padbintree))
 	require.NoError(t, err)
 
-	_, _, hashed, err := doCommp(pieceMh, bytes.NewReader(data), uint64(len(data)))
+	_, _, hashed, _, err := doCommp(pieceMh, bytes.NewReader(data), uint64(len(data)))
 	require.NoError(t, err)
 
 	require.Zero(t, hashed)

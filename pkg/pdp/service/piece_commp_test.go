@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/fil-forge/libforge/testutil"
+	"github.com/filecoin-project/curio/lib/proof"
 	commcid "github.com/filecoin-project/go-fil-commcid"
 	commp "github.com/filecoin-project/go-fil-commp-hashhash"
 	"github.com/ipfs/go-cid"
@@ -38,7 +39,7 @@ func TestDoCommp(t *testing.T) {
 		commpMh, err := mh.Encode(commpDigest, uint64(multicodec.Sha2_256Trunc254Padded))
 		require.NoError(t, err)
 
-		actualV2CID, actualPaddedSize, _, err := doCommp(commpMh, bytes.NewReader(data), size)
+		actualV2CID, actualPaddedSize, _, _, err := doCommp(commpMh, bytes.NewReader(data), size)
 		require.NoError(t, err)
 
 		require.Equal(t, paddedSize, actualPaddedSize)
@@ -62,7 +63,7 @@ func TestDoCommp(t *testing.T) {
 		commpMh, err := mh.Encode(commpDigest, uint64(multicodec.Fr32Sha256Trunc254Padbintree))
 		require.NoError(t, err)
 
-		actualV2CID, actualPaddedSize, _, err := doCommp(commpMh, bytes.NewReader(data), size)
+		actualV2CID, actualPaddedSize, _, _, err := doCommp(commpMh, bytes.NewReader(data), size)
 		require.NoError(t, err)
 
 		require.Equal(t, paddedSize, actualPaddedSize)
@@ -83,12 +84,59 @@ func TestDoCommp(t *testing.T) {
 		require.NoError(t, err)
 
 		userCID := randomCID(t, data)
-		actualV2CID, actualPaddedSize, _, err := doCommp(userCID.Hash(), bytes.NewReader(data), size)
+		actualV2CID, actualPaddedSize, _, _, err := doCommp(userCID.Hash(), bytes.NewReader(data), size)
 		require.NoError(t, err)
 
 		require.Equal(t, paddedSize, actualPaddedSize)
 		require.Equal(t, v2cid.String(), actualV2CID.String())
 	})
+}
+
+// Each node of the layer is the commP of its own 4 MiB section of the padded
+// piece, zero-filled past the end of the data.
+func TestDoCommp_ReturnsTheProofCacheLayerOfTheData(t *testing.T) {
+	const sectionPayload = ProofCacheNodeSize / 128 * 127
+	threshold := int(proof.MIN_PADDED_PIECE_SIZE_FOR_CACHE.Unpadded())
+	data := testutil.RandomBytes(t, 2*threshold+1)
+	for _, tc := range []struct {
+		name         string
+		size         int
+		wantSections int
+	}{
+		{"just above the cache threshold", threshold + 1, 16},
+		{"odd size", 50_000_003, 16},
+		{"exact power of two", 2 * threshold, 16},
+		{"just above a power of two", 2*threshold + 1, 32},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			blob := data[:tc.size]
+			wantCommitment := commitmentOf(t, blob)
+			wantLayer := make([][32]byte, tc.wantSections)
+			for i := range wantLayer {
+				section := make([]byte, sectionPayload)
+				copy(section, blob[min(i*sectionPayload, len(blob)):])
+				wantLayer[i] = commitmentOf(t, section)
+			}
+
+			pieceCID, _, _, layer, err := doCommp(randomMultihash(t, blob), bytes.NewReader(blob), uint64(len(blob)))
+			require.NoError(t, err)
+
+			wantCID, err := commcid.DataCommitmentToPieceCidv2(wantCommitment[:], uint64(len(blob)))
+			require.NoError(t, err)
+			require.Equal(t, wantCID, pieceCID)
+			require.Equal(t, wantLayer, layer)
+		})
+	}
+}
+
+func commitmentOf(t *testing.T, data []byte) [32]byte {
+	t.Helper()
+	c := &commp.Calc{}
+	_, err := c.Write(data)
+	require.NoError(t, err)
+	digest, _, err := c.Digest()
+	require.NoError(t, err)
+	return [32]byte(digest)
 }
 
 func TestDoCommpStopsWorkersOnReadError(t *testing.T) {
@@ -97,7 +145,7 @@ func TestDoCommpStopsWorkersOnReadError(t *testing.T) {
 	reader := io.MultiReader(bytes.NewReader(data), errReader{errors.New("read failed")})
 	blob := randomMultihash(t, data)
 
-	_, _, _, err := doCommp(blob, reader, uint64(2*len(data)))
+	_, _, _, _, err := doCommp(blob, reader, uint64(2*len(data)))
 	require.ErrorContains(t, err, "read failed")
 
 	require.Eventually(t, func() bool { return commpGoroutines() == 0 }, 5*time.Second, 10*time.Millisecond,

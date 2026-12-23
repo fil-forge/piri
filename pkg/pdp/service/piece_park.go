@@ -6,11 +6,22 @@ import (
 
 	"github.com/filecoin-project/curio/harmony/harmonydb"
 	"github.com/filecoin-project/curio/lib/proof"
+	"github.com/filecoin-project/curio/market/indexstore"
+	commp "github.com/filecoin-project/go-fil-commp-hashhash"
+	"github.com/ipfs/go-cid"
 
 	"github.com/fil-forge/piri/pkg/pdp/types"
 )
 
+// ProofCacheStore stores the layer of merkle nodes that Curio proves a large
+// piece from.
+type ProofCacheStore interface {
+	AddPDPLayer(ctx context.Context, pieceCidV2 cid.Cid, layer []indexstore.NodeDigest) error
+}
+
 func (p *PDPService) ParkPiece(ctx context.Context, params types.ParkPieceRequest) error {
+	// Only a piece above Curio's cache threshold is proven from a cache layer.
+	needsLayer := params.PaddedSize > int64(proof.MIN_PADDED_PIECE_SIZE_FOR_CACHE)
 	_, err := p.db.BeginTransaction(ctx, func(tx *harmonydb.Tx) (bool, error) {
 		// 1. Create a long-term parked piece entry (marked complete since it's already in PDPStore).
 		var pieceID int64
@@ -31,13 +42,11 @@ func (p *PDPService) ParkPiece(ctx context.Context, params types.ParkPieceReques
 			return false, fmt.Errorf("failed to create parked_piece_refs entry: %w", err)
 		}
 
-		// 3. Create a reference in pdp_piecerefs. Only a piece above Curio's
-		// cache threshold is proven from a cache layer; flagging a smaller one
-		// would cost a SaveCache task that builds nothing.
+		// 3. Create a reference in pdp_piecerefs. Flagging a piece that needs
+		// no layer would cost a SaveCache task that builds nothing.
 		if _, err := tx.Exec(
 			`INSERT INTO pdp_piecerefs (service, piece_cid, piece_ref, needs_save_cache) VALUES ($1, $2, $3, $4)`,
-			p.name, params.PieceCID.String(), refID,
-			params.PaddedSize > int64(proof.MIN_PADDED_PIECE_SIZE_FOR_CACHE)); err != nil {
+			p.name, params.PieceCID.String(), refID, needsLayer); err != nil {
 			return false, fmt.Errorf("failed to create pdp_piecerefs entry: %w", err)
 		}
 
@@ -45,6 +54,22 @@ func (p *PDPService) ParkPiece(ctx context.Context, params types.ParkPieceReques
 	})
 	if err != nil {
 		return fmt.Errorf("failed to park piece: %w", err)
+	}
+
+	// Store the layer only once the ref is committed: the database drops a
+	// layer along with the piece's last ref, so one stored for a piece that is
+	// never parked would stay for good. The SaveCache task the ref is flagged
+	// for checks the layer, and reads the piece to build it if it is missing,
+	// so a failure here costs only that read.
+	if needsLayer && len(params.CacheLayer) > 0 {
+		layerIdx := commp.SnapshotLayerIndex(ProofCacheNodeSize)
+		layer := make([]indexstore.NodeDigest, len(params.CacheLayer))
+		for i, hash := range params.CacheLayer {
+			layer[i] = indexstore.NodeDigest{Layer: layerIdx, Index: int64(i), Hash: hash}
+		}
+		if err := p.proofCache.AddPDPLayer(ctx, params.PieceCID, layer); err != nil {
+			log.Warnw("storing a parked piece's proof cache layer; the save-cache task will build it", "piece", params.PieceCID, "error", err)
+		}
 	}
 	return nil
 }
