@@ -125,8 +125,9 @@ type pdpMetricsSource interface {
 	lastTaskSuccesses(ctx context.Context) (map[string]time.Time, error)
 	// poolStat returns a snapshot of the database connection pool.
 	poolStat() harmonyquery.PoolStat
-	// oldestPendingProofCache returns how long the oldest piece still waiting
-	// for its proof cache layer has been parked, zero when none waits.
+	// oldestPendingProofCache returns how long the oldest piece whose proof
+	// cache layer the save-cache task has yet to check has been parked, zero
+	// when none waits.
 	oldestPendingProofCache(ctx context.Context) (time.Duration, error)
 	// pendingRemovals returns how many released blobs wait in
 	// pdp_pending_piece_removals and how long ago the oldest was requested,
@@ -243,13 +244,16 @@ func (s *dbMetricsSource) workerBalance(ctx context.Context) (common.Address, *b
 
 func (s *dbMetricsSource) oldestPendingProofCache(ctx context.Context) (time.Duration, error) {
 	var ages []float64
-	// A piece waits until its layer is built, whether or not a task has
-	// claimed it. pdpv0's scheduler claims every waiting piece within seconds,
-	// queuing a task for each however many can run, so most of a backlog is
-	// claimed, and a task that hangs or keeps failing holds its claim until
-	// the engine drops it. Walks idx_pdp_piecerefs_needs_save_cache, oldest
-	// first, and stops at the first piece above Curio's cache threshold;
-	// pdpv0 clears the flag on smaller pieces without building a layer.
+	// A piece waits until the save-cache task has checked its layer, or built
+	// one that was missing, whether or not a task has claimed it. A waiting
+	// piece that has a layer counts too: the prove task flags a piece again
+	// when its layer fails validation. pdpv0's scheduler claims every waiting
+	// piece within seconds, queuing a task for each however many can run, so
+	// most of a backlog is claimed, and a task that hangs or keeps failing
+	// holds its claim until the engine drops it. Walks
+	// idx_pdp_piecerefs_needs_save_cache, oldest first, and stops at the first
+	// piece above Curio's cache threshold; pdpv0 clears the flag on smaller
+	// pieces without building a layer.
 	if err := s.db.Select(ctx, &ages, `
 		SELECT extract(epoch FROM now() - pr.created_at)::double precision
 		FROM pdp_piecerefs pr
@@ -259,7 +263,7 @@ func (s *dbMetricsSource) oldestPendingProofCache(ctx context.Context) (time.Dur
 		  AND pp.piece_padded_size > $1
 		ORDER BY pr.created_at
 		LIMIT 1`, int64(proof.MIN_PADDED_PIECE_SIZE_FOR_CACHE)); err != nil {
-		return 0, fmt.Errorf("reading the oldest piece waiting for its proof cache layer: %w", err)
+		return 0, fmt.Errorf("reading the oldest piece waiting for its proof cache layer to be checked: %w", err)
 	}
 	if len(ages) == 0 {
 		return 0, nil
@@ -493,7 +497,7 @@ func startPDPMetrics(ctx context.Context, meter metric.Meter, head *chainHead, s
 
 	proofCacheOldest, err := meter.Float64ObservableGauge(
 		"piri_pdp_proof_cache_pending_oldest_seconds",
-		metric.WithDescription("How long ago the oldest parked piece above 32 MiB padded that still has no proof cache layer, which Curio needs to prove it, was parked; 0 when none waits"),
+		metric.WithDescription("How long ago the oldest parked piece above 32 MiB padded whose proof cache layer, which Curio needs to prove it, the PDPv0_SaveCache task has not yet checked, or built if missing, was parked; 0 when none waits"),
 		metric.WithUnit("s"),
 	)
 	if err != nil {

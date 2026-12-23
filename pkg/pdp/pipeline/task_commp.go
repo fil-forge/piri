@@ -142,6 +142,7 @@ func (t *CommPTask) Do(ctx context.Context, taskID harmonytask.TaskID, stillOwne
 				PieceCID:   res.PieceCID,
 				RawSize:    res.RawSize,
 				PaddedSize: res.PaddedSize,
+				CacheLayer: res.CacheLayer,
 			}); err != nil {
 				return false, fmt.Errorf("parking piece: %w", err)
 			}

@@ -197,12 +197,20 @@ type ParkPieceRequest struct {
 	PieceCID   cid.Cid
 	RawSize    int64
 	PaddedSize int64
+	// CacheLayer is the CacheLayer CalculateCommP returned, stored with a
+	// piece large enough to be proven from it. Without it, the save-cache task
+	// reads the piece to build the layer.
+	CacheLayer [][32]byte
 }
 
 type CalculateCommPResponse struct {
 	PieceCID   cid.Cid
 	RawSize    int64
 	PaddedSize int64
+	// CacheLayer is the piece's proof cache layer in index order, or nil when
+	// the commP was already known or the piece is too small to have one.
+	// Concurrent callers share it, so it must not be modified.
+	CacheLayer [][32]byte
 }
 
 const (

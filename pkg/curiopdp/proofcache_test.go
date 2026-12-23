@@ -3,10 +3,14 @@ package curiopdp
 import (
 	"bytes"
 	"context"
+	"errors"
+	"io"
 	"math/rand"
+	"net/url"
 	"testing"
 
 	"github.com/filecoin-project/curio/harmony/harmonydb"
+	"github.com/filecoin-project/curio/harmony/harmonytask"
 	"github.com/filecoin-project/curio/lib/proof"
 	"github.com/filecoin-project/curio/lib/storiface"
 	"github.com/filecoin-project/curio/market/indexstore"
@@ -14,9 +18,17 @@ import (
 	commcid "github.com/filecoin-project/go-fil-commcid"
 	commp "github.com/filecoin-project/go-fil-commp-hashhash"
 	"github.com/ipfs/go-cid"
+	"github.com/multiformats/go-multihash"
 	"github.com/stretchr/testify/require"
 
+	"github.com/fil-forge/piri/pkg/config/app"
 	"github.com/fil-forge/piri/pkg/internal/testutil"
+	"github.com/fil-forge/piri/pkg/pdp/aggregation/aggregator"
+	commppolicy "github.com/fil-forge/piri/pkg/pdp/aggregation/commp"
+	"github.com/fil-forge/piri/pkg/pdp/piecesize"
+	"github.com/fil-forge/piri/pkg/pdp/pipeline"
+	"github.com/fil-forge/piri/pkg/pdp/service"
+	"github.com/fil-forge/piri/pkg/pdp/types"
 )
 
 // anyPiece is the v2 CID of a piece of rawSize bytes that tests can cache layers for without
@@ -278,6 +290,55 @@ func TestProofCacheStore_ProvesAPieceAboveTheCacheThresholdFromTheLayerSaveCache
 	require.NoError(t, err)
 	require.NotNil(t, got)
 	require.True(t, proof.VerifyProof(got.Leaf, got.Proof, [32]byte(commitment), challengedLeaf))
+}
+
+// blobReader serves one blob to the PDP service.
+type blobReader struct {
+	types.PieceReaderAPI
+	data []byte
+}
+
+func (r blobReader) Read(context.Context, multihash.Multihash, ...types.ReadPieceOption) (*types.PieceReader, error) {
+	return &types.PieceReader{Size: int64(len(r.data)), Data: io.NopCloser(bytes.NewReader(r.data))}, nil
+}
+
+// unreadablePiece fails the save-cache task if it reads the piece.
+type unreadablePiece struct{}
+
+func (unreadablePiece) ReadForProof(context.Context, cid.Cid) (storiface.Reader, uint64, error) {
+	return nil, 0, errors.New("the piece was read again")
+}
+
+func TestSaveCacheTask_AcceptsTheLayerStoredWhenThePieceWasParked(t *testing.T) {
+	ctx := context.Background()
+	db := testutil.NewHarmonyDB(t)
+	_, err := db.Exec(ctx, `INSERT INTO pdp_services (pubkey, service_label) VALUES ($1, $2)`, []byte{1}, types.ServiceLabel)
+	require.NoError(t, err)
+
+	// An odd size above the 32 MiB padded cache threshold.
+	data := make([]byte, 40<<20+3)
+	rand.New(rand.NewSource(1)).Read(data)
+	blob, err := multihash.Sum(data, multihash.SHA2_256, -1)
+	require.NoError(t, err)
+	svc, err := service.New(app.PDPServiceConfig{}, nil, url.URL{}, db, nil, nil, nil, nil, nil, blobReader{data: data},
+		nil, nil, nil, nil, nil, nil, nil, nil, nil, piecesize.Policy{}, newProofCacheStore(db))
+	require.NoError(t, err)
+
+	const taskID = 1
+	_, err = db.Exec(ctx, `INSERT INTO pdp_blob_pipeline (digest, commp_task_id) VALUES ($1, $2)`, []byte(blob), taskID)
+	require.NoError(t, err)
+	agg := pipeline.NewAggregateTask(db, nil, aggregator.Policy{})
+	agg.Adder(func(func(harmonytask.TaskID, *harmonydb.Tx) (bool, error)) {}) // spawn nothing
+	commpTask, err := pipeline.NewCommPTask(db, svc, agg, commppolicy.Policy{}, app.CommpConfig{})
+	require.NoError(t, err)
+	_, err = commpTask.Do(ctx, taskID, func() bool { return true })
+	require.NoError(t, err)
+
+	_, err = db.Exec(ctx, `UPDATE pdp_piecerefs SET save_cache_task_id = $1`, taskID)
+	require.NoError(t, err)
+	done, err := pdpv0.NewTaskPDPSaveCache(db, unreadablePiece{}, newProofCacheStore(db)).Do(ctx, taskID, func() bool { return true })
+	require.NoError(t, err)
+	require.True(t, done)
 }
 
 // saveCacheTaskID returns pdp_piecerefs.save_cache_task_id for the piece ref,

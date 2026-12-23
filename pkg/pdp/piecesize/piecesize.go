@@ -61,8 +61,8 @@ const (
 	// DefaultMaxPaddedSize is the shipped default, 256 MiB, which yields a
 	// raw cap of 266338304. It is the network-wide constant clients shard
 	// against (see MinPaddedSize), not a memory bound: a piece this large is
-	// proven from its proof cache layer, whose SaveCache task streams the
-	// piece once. Operators can raise the limit by config.
+	// proven from its proof cache layer, which is built by streaming the
+	// piece. Operators can raise the limit by config.
 	DefaultMaxPaddedSize uint64 = 1 << 28
 )
 
