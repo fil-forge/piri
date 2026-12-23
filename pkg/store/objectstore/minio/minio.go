@@ -24,10 +24,19 @@ type Store struct {
 	// keyPrefix is prepended to every key the caller passes, so the store
 	// occupies one folder of a bucket it may share with others.
 	keyPrefix string
+	// uploadPartConcurrency parts of uploadPartSize bytes are sent at once by
+	// one Put, which holds that many bytes of buffers.
+	uploadPartConcurrency uint
+	uploadPartSize        uint64
 }
 
+const (
+	defaultUploadPartConcurrency uint   = 4
+	defaultUploadPartSize        uint64 = 16 << 20 // 16 MiB
+)
+
 // maxIdleConns is how many idle connections the store keeps to its endpoint.
-// minio-go's default keeps 16. One Put uploads up to four parts at a time and
+// minio-go's default keeps 16. One Put uploads four parts at a time by default and
 // one read is a HEAD and a GET, so a busy node runs well over 100 requests
 // at once: with 16 kept, most requests opened a connection, and prod spent
 // about 9% of Piri's CPU on TLS handshakes with its object store.
@@ -41,6 +50,19 @@ type Option func(*Store)
 func WithKeyPrefix(prefix string) Option {
 	return func(s *Store) {
 		s.keyPrefix = prefix
+	}
+}
+
+// WithUploadParts sets how many parts of one Put are sent at once, and the
+// size of a part in bytes. Zero keeps the default of either.
+func WithUploadParts(concurrency uint, size uint64) Option {
+	return func(s *Store) {
+		if concurrency != 0 {
+			s.uploadPartConcurrency = concurrency
+		}
+		if size != 0 {
+			s.uploadPartSize = size
+		}
 	}
 }
 
@@ -74,12 +96,16 @@ func New(endpoint, bucket string, opts minio.Options, storeOpts ...Option) (*Sto
 	}
 
 	store := &Store{
-		client: client,
-		bucket: bucket,
+		client:                client,
+		bucket:                bucket,
+		uploadPartConcurrency: defaultUploadPartConcurrency,
+		uploadPartSize:        defaultUploadPartSize,
 	}
 	for _, opt := range storeOpts {
 		opt(store)
 	}
+	log.Infow("object store upload parts", "bucket", bucket, "key_prefix", store.keyPrefix,
+		"upload_part_concurrency", store.uploadPartConcurrency, "upload_part_size", store.uploadPartSize)
 	return store, nil
 }
 
@@ -95,6 +121,9 @@ func (s *Store) Put(ctx context.Context, key string, size uint64, body io.Reader
 	key = s.keyPrefix + key
 	start := time.Now()
 	log.Debugw("putting object", "bucket", s.bucket, "key", key, "size", size)
+	if s.uploadPartConcurrency == 1 && size > s.uploadPartSize {
+		body = &readToEnd{body: body, left: int64(size)}
+	}
 	obj, err := s.client.PutObject(
 		ctx,
 		s.bucket,
@@ -103,8 +132,8 @@ func (s *Store) Put(ctx context.Context, key string, size uint64, body io.Reader
 		int64(size),
 		minio.PutObjectOptions{
 			ConcurrentStreamParts: true,
-			NumThreads:            4,
-			PartSize:              16 << 20, // 16 MiB; parallel path otherwise assumes a 5 TiB object
+			NumThreads:            s.uploadPartConcurrency,
+			PartSize:              s.uploadPartSize, // parallel path otherwise assumes a 5 TiB object
 		},
 	)
 	if err != nil {
@@ -127,6 +156,36 @@ func (s *Store) Put(ctx context.Context, key string, size uint64, body io.Reader
 	}
 	log.Debugw("put object", "bucket", s.bucket, "key", key, "size", size, "duration", time.Since(start))
 	return nil
+}
+
+// readToEnd reads body to its end before it hands over the last of its bytes.
+// Sending one part at a time, minio-go stops reading once it has the size it was
+// given, and drops an error that comes with the last bytes. A body reports a
+// digest or length that does not match only at its end, so without this the
+// upload would complete with the wrong bytes.
+type readToEnd struct {
+	body io.Reader
+	left int64
+}
+
+func (r *readToEnd) Read(p []byte) (int, error) {
+	n, err := r.body.Read(p)
+	if err != nil && err != io.EOF {
+		return 0, err
+	}
+	r.left -= int64(n)
+	if r.left == 0 && err == nil {
+		var extra [1]byte
+		n, err := io.ReadFull(r.body, extra[:])
+		if err != nil && err != io.EOF {
+			return 0, err
+		}
+		r.left -= int64(n)
+	}
+	if r.left < 0 {
+		return 0, errors.New("body is longer than the object size")
+	}
+	return n, err
 }
 
 var _ objectstore.Mover = (*Store)(nil)

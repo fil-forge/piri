@@ -71,6 +71,8 @@ func init() {
 	// above are.
 	cobra.CheckErr(viper.BindEnv("telemetry.environment", "PIRI_TELEMETRY_ENVIRONMENT"))
 	cobra.CheckErr(viper.BindEnv("server.pprof_address", "PIRI_SERVER_PPROF_ADDRESS"))
+	cobra.CheckErr(viper.BindEnv("repo.s3.upload_part_concurrency", "PIRI_REPO_S3_UPLOAD_PART_CONCURRENCY"))
+	cobra.CheckErr(viper.BindEnv("repo.s3.upload_part_size", "PIRI_REPO_S3_UPLOAD_PART_SIZE"))
 	cobra.CheckErr(viper.BindEnv("pdp.contracts.payment_token", "PIRI_PDP_CONTRACTS_PAYMENT_TOKEN"))
 	// Deprecated alias of pdp.contracts.payment_token.
 	cobra.CheckErr(viper.BindEnv("pdp.contracts.usdfc_token", "PIRI_PDP_CONTRACTS_USDFC_TOKEN"))

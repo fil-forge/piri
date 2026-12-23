@@ -33,7 +33,23 @@ type S3Config struct {
 	Path        string      `mapstructure:"path" toml:"path,omitempty"`
 	Credentials Credentials `mapstructure:"credentials" toml:"credentials,omitempty"`
 	Insecure    bool        `mapstructure:"insecure" toml:"insecure,omitempty"`
+	// UploadPartConcurrency is how many parts of one upload are sent at once.
+	// Zero (the key absent) means the default, 4.
+	UploadPartConcurrency uint `mapstructure:"upload_part_concurrency" toml:"upload_part_concurrency,omitzero"`
+	// UploadPartSize is the size in bytes of the parts an object is uploaded
+	// in. An object no larger than one part is sent in a single request. Zero
+	// (the key absent) means the default, 16 MiB.
+	UploadPartSize uint64 `mapstructure:"upload_part_size" toml:"upload_part_size,omitzero"`
 }
+
+// S3's limits on a multipart upload. The largest blob Piri accepts is just
+// under 1 GiB (piecesize.CurioMaxPaddedSize), about 200 parts of the smallest
+// size, so no part size allowed here can run a blob out of parts.
+const (
+	minS3PartSize uint64 = 5 << 20
+	maxS3PartSize uint64 = 5 << 30
+	maxS3Parts    uint   = 10000
+)
 
 // IsConfigured returns true if any S3 configuration is provided.
 func (c *S3Config) IsConfigured() bool {
@@ -42,7 +58,7 @@ func (c *S3Config) IsConfigured() bool {
 	}
 	return c.Endpoint != "" || c.BucketPrefix != "" || c.Path != "" ||
 		c.Credentials.AccessKeyID != "" || c.Credentials.SecretAccessKey != "" ||
-		c.Insecure
+		c.Insecure || c.UploadPartConcurrency != 0 || c.UploadPartSize != 0
 }
 
 // Validate checks that S3 configuration is complete.
@@ -58,6 +74,15 @@ func (c *S3Config) Validate() error {
 	}
 	if c.Endpoint == "" {
 		return errors.New("s3 endpoint is required when S3 storage is configured")
+	}
+	// viper wraps a negative number in the file to a huge unsigned one, which
+	// the upper limits refuse. The conversions print it as it was written.
+	if c.UploadPartConcurrency > maxS3Parts {
+		return fmt.Errorf("s3 upload_part_concurrency must be between 1 and %d, got %d", maxS3Parts, int64(c.UploadPartConcurrency))
+	}
+	if c.UploadPartSize != 0 && (c.UploadPartSize < minS3PartSize || c.UploadPartSize > maxS3PartSize) {
+		return fmt.Errorf("s3 upload_part_size must be between %d (5 MiB) and %d (5 GiB) bytes, got %d",
+			minS3PartSize, maxS3PartSize, int64(c.UploadPartSize))
 	}
 	switch {
 	case c.BucketPrefix != "" && c.Path != "":
@@ -223,7 +248,9 @@ func (r RepoConfig) ToAppConfig() (app.StorageConfig, error) {
 				AccessKeyID:     r.S3.Credentials.AccessKeyID,
 				SecretAccessKey: r.S3.Credentials.SecretAccessKey,
 			},
-			Insecure: r.S3.Insecure,
+			Insecure:              r.S3.Insecure,
+			UploadPartConcurrency: r.S3.UploadPartConcurrency,
+			UploadPartSize:        r.S3.UploadPartSize,
 		}
 	}
 
