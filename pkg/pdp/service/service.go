@@ -85,6 +85,7 @@ type PDPService struct {
 
 	pieceResolver types.PieceResolverAPI
 	pieceReader   types.PieceReaderAPI
+	proofCache    ProofCacheStore
 
 	// curio infra (replaces piri sender/engine/chainScheduler)
 	sender         *message.SenderETH
@@ -132,6 +133,7 @@ func New(
 	serviceContract smartcontracts.Service,
 	registryContract smartcontracts.Registry,
 	pieceSize piecesize.Policy,
+	proofCache ProofCacheStore,
 ) (*PDPService, error) {
 	meter := otel.GetMeterProvider().Meter("github.com/fil-forge/piri/pkg/pdp/service")
 	cancels, err := newPipelineCancelMetrics(meter)
@@ -158,6 +160,7 @@ func New(
 		name:             types.ServiceLabel,
 		pieceResolver:    resolver,
 		pieceReader:      reader,
+		proofCache:       proofCache,
 		blobstore:        bs,
 		acceptanceStore:  acceptanceStore,
 		allocationStore:  allocationStore,
