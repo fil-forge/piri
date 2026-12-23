@@ -7,6 +7,7 @@ import (
 	"github.com/filecoin-project/curio/harmony/harmonydb"
 	"github.com/filecoin-project/curio/lib/proof"
 	"github.com/filecoin-project/curio/market/indexstore"
+	"github.com/filecoin-project/curio/tasks/pdpv0"
 	commp "github.com/filecoin-project/go-fil-commp-hashhash"
 	"github.com/ipfs/go-cid"
 
@@ -62,7 +63,7 @@ func (p *PDPService) ParkPiece(ctx context.Context, params types.ParkPieceReques
 	// for checks the layer, and reads the piece to build it if it is missing,
 	// so a failure here costs only that read.
 	if needsLayer && len(params.CacheLayer) > 0 {
-		layerIdx := commp.SnapshotLayerIndex(ProofCacheNodeSize)
+		layerIdx := commp.SnapshotLayerIndex(pdpv0.PaddedReadSize)
 		layer := make([]indexstore.NodeDigest, len(params.CacheLayer))
 		for i, hash := range params.CacheLayer {
 			layer[i] = indexstore.NodeDigest{Layer: layerIdx, Index: int64(i), Hash: hash}

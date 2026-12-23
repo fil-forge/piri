@@ -11,6 +11,7 @@ import (
 
 	"github.com/fil-forge/libforge/testutil"
 	"github.com/filecoin-project/curio/lib/proof"
+	"github.com/filecoin-project/curio/tasks/pdpv0"
 	commcid "github.com/filecoin-project/go-fil-commcid"
 	commp "github.com/filecoin-project/go-fil-commp-hashhash"
 	"github.com/ipfs/go-cid"
@@ -95,7 +96,7 @@ func TestDoCommp(t *testing.T) {
 // Each node of the layer is the commP of its own 4 MiB section of the padded
 // piece, zero-filled past the end of the data.
 func TestDoCommp_ReturnsTheProofCacheLayerOfTheData(t *testing.T) {
-	const sectionPayload = ProofCacheNodeSize / 128 * 127
+	const sectionPayload = pdpv0.PaddedReadSize / 128 * 127
 	threshold := int(proof.MIN_PADDED_PIECE_SIZE_FOR_CACHE.Unpadded())
 	data := testutil.RandomBytes(t, 2*threshold+1)
 	for _, tc := range []struct {

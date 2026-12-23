@@ -7,6 +7,7 @@ import (
 
 	"github.com/filecoin-project/curio/lib/proof"
 	"github.com/filecoin-project/curio/market/indexstore"
+	"github.com/filecoin-project/curio/tasks/pdpv0"
 	"github.com/ipfs/go-cid"
 	"github.com/stretchr/testify/require"
 
@@ -45,7 +46,7 @@ func parkAndReadCacheFlag(t *testing.T, seed string, paddedSize int64) (bool, in
 		PieceCID:   pieceCid,
 		RawSize:    paddedSize / 128 * 127,
 		PaddedSize: paddedSize,
-		CacheLayer: make([][32]byte, paddedSize/ProofCacheNodeSize),
+		CacheLayer: make([][32]byte, paddedSize/pdpv0.PaddedReadSize),
 	}))
 
 	var needsSaveCache bool

@@ -140,13 +140,6 @@ func provideProofCache(db *harmonydb.DB) pdpv0.ProofCacheStore { return newProof
 
 func provideServiceProofCache(pc pdpv0.ProofCacheStore) service.ProofCacheStore { return pc }
 
-// The PDP service has to build the layer the save-cache task looks for: these
-// do not compile unless the two node sizes are equal.
-const (
-	_ = uint(service.ProofCacheNodeSize - pdpv0.PaddedReadSize)
-	_ = uint(pdpv0.PaddedReadSize - service.ProofCacheNodeSize)
-)
-
 // --- pdpv0 pipeline tasks ---
 
 func provideInitTask(db *harmonydb.DB, ec ethchain.EthClient, fil pdpv0.NextProvingPeriodTaskChainApi, w *pdpv0.Watcher, s *message.SenderETH) harmonytask.TaskInterface {

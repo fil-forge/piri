@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 
+	"github.com/filecoin-project/curio/tasks/pdpv0"
 	commcid "github.com/filecoin-project/go-fil-commcid"
 	commp "github.com/filecoin-project/go-fil-commp-hashhash"
 	"github.com/ipfs/go-cid"
@@ -15,12 +16,6 @@ import (
 
 	"github.com/fil-forge/piri/pkg/pdp/types"
 )
-
-// ProofCacheNodeSize is how many padded bytes of a piece one node of its proof
-// cache layer covers. It has to equal pdpv0.PaddedReadSize, which curiopdp
-// checks when it compiles: this package does not import pdpv0, which needs the
-// skiff build tag to build without filecoin-ffi.
-const ProofCacheNodeSize = 4 << 20
 
 func (p *PDPService) CalculateCommP(ctx context.Context, blob multihash.Multihash) (types.CalculateCommPResponse, error) {
 	key := blob.String()
@@ -129,7 +124,7 @@ func doCommp(blob multihash.Multihash, data io.Reader, size uint64) (cid.Cid, ui
 		return pieceCID, paddedSize, 0, nil, nil
 	default:
 		// need to calculate commp
-		cp := commp.NewCalcWithSnapshot(commp.SnapshotLayerIndex(ProofCacheNodeSize))
+		cp := commp.NewCalcWithSnapshot(commp.SnapshotLayerIndex(pdpv0.PaddedReadSize))
 		// Write starts a goroutine per tree layer; only Reset or Digest
 		// stops them, so an early return without Reset would leak them.
 		defer cp.Reset()
