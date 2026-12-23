@@ -84,6 +84,7 @@ type Params struct {
 	Service          smartcontracts.Service
 	Registry         smartcontracts.Registry
 	PieceSize        piecesize.Policy
+	ProofCache       service.ProofCacheStore
 }
 
 func ProvidePDPService(params Params) (*service.PDPService, error) {
@@ -108,6 +109,7 @@ func ProvidePDPService(params Params) (*service.PDPService, error) {
 		params.Service,
 		params.Registry,
 		params.PieceSize,
+		params.ProofCache,
 	)
 }
 

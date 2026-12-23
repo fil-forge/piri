@@ -115,7 +115,7 @@ for example alerts.
 | <nobr>`piri_pdp_proofset_last_proven_epoch`</nobr> | Gauge | epoch | Epoch PDPVerifier last accepted a proof for the proof set, read from the chain on each collection |
 | <nobr>`piri_pdp_proofset_deletion_drain_queued_timestamp_seconds`</nobr> | Gauge | s | Unix time the proof set was queued to drain its scheduled piece removals; absent when none is queued. PDPVerifier 3.5.0 rejects `nextProvingPeriod` until the drain finishes |
 | <nobr>`piri_pdp_proofset_untracked_add_pieces_confirmed_epoch`</nobr> | Gauge | epoch | Epoch the proof set's oldest successful `addPieces` transaction whose pieces Curio has not recorded was confirmed at; absent when there is none. A set waiting on it never starts proving |
-| <nobr>`piri_pdp_proof_cache_pending_oldest_seconds`</nobr> | Gauge | s | How long ago the oldest parked piece above 32 MiB padded that still has no proof cache layer, which Curio needs to prove it, was parked; 0 when none waits |
+| <nobr>`piri_pdp_proof_cache_pending_oldest_seconds`</nobr> | Gauge | s | How long ago the oldest parked piece above 32 MiB padded whose proof cache layer, which Curio needs to prove it, the `PDPv0_SaveCache` task has not yet checked, or built if missing, was parked; 0 when none waits |
 | <nobr>`piri_pdp_pending_piece_removals`</nobr> | Gauge | {blob} | Released blobs whose removal has not finished; their bytes stay stored until it does |
 | <nobr>`piri_pdp_pending_piece_removals_oldest_seconds`</nobr> | Gauge | s | How long ago the oldest blob still waiting for its removal was released; 0 when none waits |
 | <nobr>`piri_pdp_task_last_success_timestamp_seconds`</nobr>  | Gauge | s     | Unix time a PDP task last finished a run on the node without a retryable error; for `PDPv0_Prove` this is not "last proof landed" |
@@ -239,7 +239,9 @@ failing shows up.
 Uploads of piece data (`PUT /pdp/piece/upload/:uploadUUID`) in progress, from
 the moment the route takes the request until the bytes are hashed and written
 to the blob store. With the S3 blob store, each upload in progress holds the
-client's part buffers, up to 64 MiB (4 parts of 16 MiB), so the count times
+client's part buffers, up to 64 MiB at the default
+[upload parts](../configuration/repo/index.md#s3upload_part_concurrency) (4 of
+16 MiB), so the count times
 64 MiB accounts for most of a busy node's heap. The count is the upload rate
 times how long each upload takes: a count that grows while the rate stays flat
 means uploads are slowing down. The HTTP server metrics below have no count of

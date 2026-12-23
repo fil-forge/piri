@@ -1,4 +1,4 @@
-config_version = 7
+config_version = 8
 network = "fixture"
 
 [identity]
@@ -18,6 +18,8 @@ network = "fixture"
     endpoint = "s3.example.com:9000"
     bucket_prefix = "fixture-"
     insecure = true
+    upload_part_concurrency = 6
+    upload_part_size = 8388608
     [repo.s3.credentials]
       access_key_id = "fixture-access-key"
       secret_access_key = "fixture-secret-key"

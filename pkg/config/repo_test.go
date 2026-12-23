@@ -2,11 +2,15 @@ package config
 
 import (
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/spf13/viper"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/fil-forge/piri/pkg/config/app"
 )
 
 func TestPostgresConfig_ToAppConfig(t *testing.T) {
@@ -136,6 +140,12 @@ func TestS3Config_Validate(t *testing.T) {
 		"bucket_prefix":            {Endpoint: "objects.example.com", BucketPrefix: "piri-"},
 		"path with a folder":       {Endpoint: "objects.example.com", Path: "fil-one/piri-0/"},
 		"path with a bucket alone": {Endpoint: "objects.example.com", Path: "fil-one"},
+		"the smallest upload parts": {
+			Endpoint: "objects.example.com", BucketPrefix: "piri-", UploadPartConcurrency: 1, UploadPartSize: 5 << 20,
+		},
+		"the largest upload parts": {
+			Endpoint: "objects.example.com", BucketPrefix: "piri-", UploadPartConcurrency: 10000, UploadPartSize: 5 << 30,
+		},
 	}
 	for description, cfg := range validConfigs {
 		t.Run("accepts "+description, func(t *testing.T) {
@@ -173,10 +183,56 @@ func TestS3Config_Validate(t *testing.T) {
 			cfg:         S3Config{Endpoint: "objects.example.com", Path: "fil-one/piri-0"},
 			message:     `must end with "/"`,
 		},
+		{
+			description: "an upload_part_size below the S3 minimum",
+			cfg:         S3Config{Endpoint: "objects.example.com", BucketPrefix: "piri-", UploadPartSize: 5<<20 - 1},
+			message:     "upload_part_size",
+		},
+		{
+			description: "an upload_part_size above the S3 maximum",
+			cfg:         S3Config{Endpoint: "objects.example.com", BucketPrefix: "piri-", UploadPartSize: 5<<30 + 1},
+			message:     "upload_part_size",
+		},
+		{
+			description: "an upload_part_size without the rest of the S3 config",
+			cfg:         S3Config{UploadPartSize: 5 << 20},
+			message:     "endpoint is required",
+		},
 	}
 	for _, tc := range invalidConfigs {
 		t.Run("rejects "+tc.description, func(t *testing.T) {
 			require.ErrorContains(t, tc.cfg.Validate(), tc.message)
+		})
+	}
+}
+
+func TestRepoConfig_ToAppConfig_S3UploadParts(t *testing.T) {
+	load := func(t *testing.T, s3 string) (app.StorageConfig, error) {
+		v := viper.New()
+		v.SetConfigType("toml")
+		require.NoError(t, v.ReadConfig(strings.NewReader(
+			"[s3]\nendpoint = \"objects.example.com\"\nbucket_prefix = \"piri-\"\n"+s3)))
+		cfg := RepoConfig{
+			DataDir:  t.TempDir(),
+			TempDir:  t.TempDir(),
+			Database: DatabaseConfig{Postgres: PostgresConfig{URL: "postgres://localhost/db"}},
+		}
+		require.NoError(t, v.Unmarshal(&cfg))
+		return cfg.ToAppConfig()
+	}
+
+	t.Run("configured", func(t *testing.T) {
+		got, err := load(t, "upload_part_concurrency = 6\nupload_part_size = 8388608")
+		require.NoError(t, err)
+		assert.Equal(t, uint(6), got.S3.UploadPartConcurrency)
+		assert.Equal(t, uint64(8<<20), got.S3.UploadPartSize)
+	})
+
+	// viper wraps a negative number to a huge unsigned one.
+	for _, key := range []string{"upload_part_concurrency", "upload_part_size"} {
+		t.Run("a negative "+key+" is refused", func(t *testing.T) {
+			_, err := load(t, key+" = -1")
+			require.ErrorContains(t, err, key)
 		})
 	}
 }

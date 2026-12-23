@@ -51,9 +51,9 @@ It is Curio's `MaxMemtreeSize`, the largest merkle tree Curio builds in memory.
 How a proof uses memory depends on the padded size of the challenged sub-piece:
 
 - **Up to 32 MiB:** the proof builds the sub-piece's full merkle tree in memory, peaking at roughly **3× the padded size**. Curio budgets 100 MiB for the prove task on this basis.
-- **Above 32 MiB:** the proof uses the proof cache. After a piece is parked, the `PDPv0_SaveCache` task reads it once and stores one hash per 4 MiB of padded data. Each proof then reads only the challenged 4 MiB section, so its memory does not grow with the piece. Until a piece's layer is built, its proofs fail.
+- **Above 32 MiB:** the proof uses the proof cache. The cache holds a layer of one hash per 4 MiB of padded data for each piece, which Piri keeps from the CommP calculation and stores when it parks the piece. The `PDPv0_SaveCache` task then checks the layer, and reads the piece again to build it only if it is missing or invalid. Each proof then reads only the challenged 4 MiB section, so its memory does not grow with the piece. Until a piece's layer is stored, its proofs fail.
 
-Building a layer streams the piece once, so raising this knob costs read time after a piece is parked, not proving memory.
+Raising this knob therefore does not raise proving memory.
 
 ## Relationship to aggregation
 

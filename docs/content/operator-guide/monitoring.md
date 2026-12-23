@@ -84,7 +84,7 @@ Piri emits OpenTelemetry metrics and traces for detailed observability.
 | `piri_pdp_commp_running_tasks` | CommP tasks running now; at `piri_pdp_commp_max_tasks`, every CommP slot is busy |
 | `piri_pdp_commp_task_duration_seconds` | How long a CommP task takes, by outcome |
 | `piri_pdp_commp_hashed_bytes` | Bytes the CommP hasher read, the CPU cost behind CommP |
-| `piri_pdp_piece_uploads_in_progress` | Piece uploads being received and stored now; with the S3 blob store each holds up to 64 MiB of buffers |
+| `piri_pdp_piece_uploads_in_progress` | Piece uploads being received and stored now; with the S3 blob store each holds up to 64 MiB of buffers by default |
 | `piri_pdp_pipeline_cancelled` | Blobs removed before aggregation, by whether their CommP had been computed |
 | `piri_pdp_aggregated_blobs` | Blobs aggregated but not yet added on chain |
 | `piri_pdp_aggregated_blobs_oldest_seconds` | How long ago the oldest of those was aggregated (should stay under about 5 minutes) |
@@ -106,7 +106,7 @@ Piri emits OpenTelemetry metrics and traces for detailed observability.
 | `piri_pdp_proofset_last_proven_epoch` | When PDPVerifier last accepted a proof for each proof set |
 | `piri_pdp_proofset_deletion_drain_queued_timestamp_seconds` | When each proof set was queued to drain scheduled piece removals, which must finish before its next proving period |
 | `piri_pdp_proofset_untracked_add_pieces_confirmed_epoch` | When each proof set's oldest piece addition that Curio has not recorded was confirmed on chain |
-| `piri_pdp_proof_cache_pending_oldest_seconds` | How long the oldest piece still waiting for the proof cache layer it needs to be proven has waited |
+| `piri_pdp_proof_cache_pending_oldest_seconds` | How long the oldest piece still waiting for a check of the proof cache layer it needs to be proven has waited |
 | `piri_pdp_pending_piece_removals` | Released blobs whose bytes Piri still stores while their removal finishes |
 | `piri_pdp_pending_piece_removals_oldest_seconds` | How long the oldest of them has waited |
 | `piri_pdp_task_last_success_timestamp_seconds` | When each PDP task last finished a run without a retryable error |
@@ -160,7 +160,9 @@ client, so it reads high while `pdp/info` hashes.
 ### Memory Use
 
 Most of a busy node's heap is the write buffers of the piece uploads in
-progress: with the S3 blob store, up to 64 MiB per upload (4 parts of 16 MiB).
+progress: with the S3 blob store, up to 64 MiB per upload (4 parts of 16 MiB)
+unless [`repo.s3`](../configuration/repo/index.md#s3upload_part_concurrency)
+sets other part counts or sizes.
 The number in progress is the upload rate times how long each takes, so it
 grows when uploads slow down, before the memory does.
 
@@ -168,7 +170,8 @@ grows when uploads slow down, before the memory does.
 # Piece uploads in progress.
 piri_pdp_piece_uploads_in_progress{job="forge/piri"}
 
-# The heap those uploads hold at most, in bytes, with the S3 blob store.
+# The heap those uploads hold at most, in bytes, with the S3 blob store and the
+# default upload parts.
 piri_pdp_piece_uploads_in_progress{job="forge/piri"} * 64 * 1024 * 1024
 
 # Mean upload time, in seconds: uploads in progress over uploads completed
@@ -216,7 +219,7 @@ one that confirms a proof landed.
 | `piri_pdp_proofset_last_proven_epoch` | epoch | `proof_set` | The epoch at which PDPVerifier last accepted a proof for the proof set (`getDataSetLastProvenEpoch`), read from the chain on each collection, so it is what landed rather than what Curio sent. It advances once per proving period while proving works. Before a set's first proof it holds the epoch the set was created, so judge it only for sets with a scheduled challenge. Absent when the chain read fails |
 | `piri_pdp_proofset_deletion_drain_queued_timestamp_seconds` | unix seconds | `proof_set` | When the proof set was queued to drain its scheduled piece removals with `processPieceDeletions` (`pdpv0_deletion_drain.created_at`). PDPVerifier 3.5.0 rejects `nextProvingPeriod` while removals are queued, so a drain still queued after a proving period means proving is blocked on it. Absent when no drain is queued |
 | `piri_pdp_proofset_untracked_add_pieces_confirmed_epoch` | epoch | `proof_set` | The epoch at which the proof set's oldest `addPieces` transaction that succeeded on chain, but whose pieces Curio has not recorded from its receipt, was confirmed (`pdp_data_set_piece_adds` with `add_message_ok` true and `pieces_added` false). Curio records an add on the next chain head, so a value more than a few epochs behind the head means it cannot read the receipt, for example after a contract upgrade adds an event its parser does not know. A new proof set is not scheduled for proving until its first add is recorded, so none of the schedule-based alerts see this. Absent when there is none |
-| `piri_pdp_proof_cache_pending_oldest_seconds` | seconds | | How long ago the oldest parked piece above 32 MiB padded that still has no proof cache layer was parked, whether or not a `PDPv0_SaveCache` task has claimed it. Curio proves a sub-piece of that size only from its layer, so a piece in a proof set without one fails every proof. A layer is normally built within minutes of parking; 0 when none waits. The age counts from parking, not from when the piece was queued, so when Curio queues an older piece to rebuild a layer that failed validation, the gauge jumps to that piece's age until the rebuild finishes |
+| `piri_pdp_proof_cache_pending_oldest_seconds` | seconds | | How long ago the oldest parked piece above 32 MiB padded whose proof cache layer the `PDPv0_SaveCache` task has not yet checked, or built if missing, was parked, whether or not a task has claimed it; 0 when none waits. Curio proves a sub-piece of that size only from its layer. Piri normally stores the layer when it parks the piece, so a waiting piece fails its proofs only if its layer is missing or invalid. Piri logs a warning, `storing a parked piece's proof cache layer`, when it could not store one. A blob whose digest is already its CommP is not hashed, so the task builds its layer. The check normally runs within minutes of parking. The age counts from parking, not from when the piece was queued, so when Curio queues an older piece to rebuild a layer that failed validation, the gauge jumps to that piece's age until the rebuild finishes |
 | `piri_pdp_pending_piece_removals` | count | | Released blobs still in `pdp_pending_piece_removals`. A blob waits there while the pipeline still uses it and, when it is proven on chain, until its root is removed from the proof set. A root is removed only once every blob aggregated into it has been released, so a blob that shares its root with live blobs stays here until they are released too, and the count does not return to 0 on a node that aggregates. Watch it for a sudden rise after a bulk release, which clears once the sweep has scheduled the roots and Curio has drained them (see [removal](../configuration/pdp/removal.md)) |
 | `piri_pdp_pending_piece_removals_oldest_seconds` | seconds | | How long ago the oldest blob still in `pdp_pending_piece_removals` was released; 0 when none waits. A blob waiting on live blobs in its root keeps this growing, so it is no basis for an alert on a node that aggregates |
 | `piri_pdp_task_last_success_timestamp_seconds` | unix seconds | `task_name` | When a run of `PDPv0_Prove`, `PDPv0_ProvPeriod`, `PDPv0_InitPP` or `PDPv0_ProcDel` last finished on this node without a retryable error. For `PDPv0_Prove` that includes runs that woke too late, found proving disabled, or had their proof rejected: it shows the task is running, not that proofs are landing |
@@ -243,7 +246,7 @@ The proof set gauges are read from the database at each collection:
   an add is confirmed but untracked, which is normally for less than a
   minute after each add lands.
 - After the upgrade that adds the proof cache, every piece already parked
-  above 32 MiB waits for its layer, so `piri_pdp_proof_cache_pending_oldest_seconds`
+  above 32 MiB waits for its layer to be built, so `piri_pdp_proof_cache_pending_oldest_seconds`
   starts at the age of the oldest piece and falls as the backlog drains.
 
 `piri_pdp_task_last_success_timestamp_seconds` has no series for a task that
@@ -342,12 +345,15 @@ piri_pdp_proofset_untracked_add_pieces_confirmed_epoch{job="forge/piri"}
 > 20
 
 # Proof cache backlog: a piece above 32 MiB padded has waited more than 30
-# minutes for its proof cache layer. Curio proves such a piece only from the
-# layer, so once it is in a proof set and challenged, the proof fails. Check
-# logs for the PDPv0_SaveCache task and its reads from the blobstore. Expect it
-# to fire after the upgrade that adds the cache, until the backlog drains. Give
-# the rule a `for` of several minutes: a layer Curio rebuilds after it failed
-# validation reads as the piece's full age from the start.
+# minutes for the PDPv0_SaveCache task to check its proof cache layer, or build
+# it if missing. Curio proves such a piece only from the layer. Piri normally
+# stores the layer when it parks the piece, so the piece fails its proofs only
+# if the layer is missing or invalid. Check logs for the PDPv0_SaveCache task
+# and its reads from the blobstore, and for warnings about storing a parked
+# piece's proof cache layer. Expect it to fire after the upgrade that adds the
+# cache, until the backlog drains. Give the rule a `for` of several minutes: a
+# layer Curio rebuilds after it failed validation reads as the piece's full age
+# from the start.
 piri_pdp_proof_cache_pending_oldest_seconds{job="forge/piri"} > 1800
 
 # Prove task not running: no PDPv0_Prove run has finished in 1.5 proving
@@ -586,7 +592,7 @@ Recommended alerts:
 | Proof set not proven on chain for over a proving period (`piri_pdp_proofset_last_proven_epoch`) | Critical | Check logs for the `PDPv0_Prove` and `PDPv0_ProvPeriod` tasks, and the proof set with `piri client pdp proofset state` |
 | Deletion drain queued for over a proving period (`piri_pdp_proofset_deletion_drain_queued_timestamp_seconds`) | Critical | Check logs for the `PDPv0_ProcDel` task and its `processPieceDeletions` transactions |
 | Untracked add pieces for over 20 epochs (`piri_pdp_proofset_untracked_add_pieces_confirmed_epoch`) | Warning | Check logs for warnings about extracting pieces from the `addPieces` receipt |
-| A piece has waited over 30 minutes for its proof cache layer (`piri_pdp_proof_cache_pending_oldest_seconds`) | Warning | Check logs for the `PDPv0_SaveCache` task and its blobstore reads |
+| A piece has waited over 30 minutes for its proof cache layer to be checked or built (`piri_pdp_proof_cache_pending_oldest_seconds`) | Warning | Check logs for the `PDPv0_SaveCache` task and its blobstore reads, and for warnings about storing a parked piece's proof cache layer |
 | Disk space <10% free | Warning | Expand storage or clean up |
 | Disk space <5% free | Critical | Immediate action required |
 | Failed jobs accumulating | Warning | Check logs for root cause |
