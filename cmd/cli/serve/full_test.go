@@ -35,6 +35,22 @@ func TestTelemetryEnvironmentFromEnv(t *testing.T) {
 	assert.Equal(t, "staging", cfg.Telemetry.Environment)
 }
 
+// The upload part keys have no viper default, which would give a node without
+// S3 a repo.s3 section to validate. They reach Unmarshal through this
+// package's BindEnv calls, and only when set.
+func TestS3UploadPartsFromEnv(t *testing.T) {
+	config.SetDefaults()
+	var cfg config.FullServerConfig
+	require.NoError(t, viper.Unmarshal(&cfg))
+	require.Nil(t, cfg.Repo.S3)
+
+	t.Setenv("PIRI_REPO_S3_UPLOAD_PART_CONCURRENCY", "6")
+	t.Setenv("PIRI_REPO_S3_UPLOAD_PART_SIZE", "8388608")
+	require.NoError(t, viper.Unmarshal(&cfg))
+	assert.Equal(t, uint(6), cfg.Repo.S3.UploadPartConcurrency)
+	assert.Equal(t, uint64(8<<20), cfg.Repo.S3.UploadPartSize)
+}
+
 // Nodes set up before the rename may still pass the payment token in the
 // deprecated PIRI_PDP_CONTRACTS_USDFC_TOKEN, which this package's init binds.
 func TestDeprecatedUSDFCTokenFromEnv(t *testing.T) {

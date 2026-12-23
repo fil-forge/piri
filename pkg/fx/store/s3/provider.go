@@ -62,9 +62,10 @@ func NewStores(cfg app.StorageConfig) (*Stores, error) {
 		)
 	}
 
+	uploadParts := minio_store.WithUploadParts(cfg.S3.UploadPartConcurrency, cfg.S3.UploadPartSize)
 	endpoint := cfg.S3.Endpoint
 	if cfg.S3.Path == "" {
-		pdp, err := minio_store.New(endpoint, cfg.S3.BucketPrefix+"pdp", options)
+		pdp, err := minio_store.New(endpoint, cfg.S3.BucketPrefix+"pdp", options, uploadParts)
 		if err != nil {
 			return nil, fmt.Errorf("creating pdp s3 store: %w", err)
 		}
@@ -72,11 +73,11 @@ func NewStores(cfg app.StorageConfig) (*Stores, error) {
 	}
 
 	bucket, folder, _ := strings.Cut(cfg.S3.Path, "/")
-	pdp, err := minio_store.New(endpoint, bucket, options, minio_store.WithKeyPrefix(folder+"pdp/"))
+	pdp, err := minio_store.New(endpoint, bucket, options, uploadParts, minio_store.WithKeyPrefix(folder+"pdp/"))
 	if err != nil {
 		return nil, fmt.Errorf("creating pdp s3 store: %w", err)
 	}
-	ipni, err := minio_store.New(endpoint, bucket, options, minio_store.WithKeyPrefix(folder+"ipni/"))
+	ipni, err := minio_store.New(endpoint, bucket, options, uploadParts, minio_store.WithKeyPrefix(folder+"ipni/"))
 	if err != nil {
 		return nil, fmt.Errorf("creating ipni s3 store: %w", err)
 	}

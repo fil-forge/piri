@@ -62,6 +62,12 @@ type S3Config struct {
 	Path        string
 	Credentials Credentials // access credentials
 	Insecure    bool        // set to true to disable SSL (for development only)
+	// UploadPartConcurrency is how many parts of one upload are sent at once.
+	// Zero means use default (4).
+	UploadPartConcurrency uint
+	// UploadPartSize is the size in bytes of the parts an object is uploaded
+	// in. Zero means use default (16 MiB).
+	UploadPartSize uint64
 }
 
 // BlobStorageConfig contains blob-specific storage paths
