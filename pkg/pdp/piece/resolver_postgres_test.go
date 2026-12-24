@@ -13,9 +13,10 @@ import (
 	"github.com/fil-forge/piri/pkg/pdp/piece"
 )
 
-// Blobs that differ only in trailing zeros can share a v1 commP. A proof is
-// read from the one that is parked, whichever was recorded first, and a blob
-// that is not parked is not remembered as the answer.
+// Blobs that differ only in trailing zeros can share a v1 commP, which Curio's
+// save-cache task looks a piece up by. The one that is parked is the answer,
+// whichever was recorded first, and a blob that is not parked is not remembered
+// as the answer.
 func TestResolveToBlob_PrefersTheParkedOfTwoBlobsWithOneV1CommP(t *testing.T) {
 	ctx := t.Context()
 	db := piritestutil.NewHarmonyDB(t)
