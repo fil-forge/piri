@@ -3,6 +3,7 @@ package pdp
 import (
 	"bytes"
 	"context"
+	stderrors "errors"
 	"fmt"
 
 	"github.com/fil-forge/ucantone/binding"
@@ -18,6 +19,7 @@ import (
 
 	libpiece "github.com/fil-forge/libforge/piece"
 	pdptypes "github.com/fil-forge/piri/pkg/pdp/types"
+	"github.com/fil-forge/piri/pkg/store"
 	"github.com/fil-forge/piri/pkg/store/receiptstore"
 )
 
@@ -100,6 +102,14 @@ func NewPDPInfoHandler(deps PDPInfoDeps) server.Route {
 		// TODO(forrest)[ucan1]: revisit how this lookup composes once the
 		// receipt/acceptance stores are fully migrated — see #11.
 		rcpt, err := deps.Receipts.GetByRan(ctx, pdpAcceptInv.Task().Link())
+		if stderrors.Is(err, store.ErrNotFound) {
+			// The commP is known before the blob is aggregated: from its
+			// upload on, when it is calculated inline.
+			return rsp.SetSuccess(&pdp.InfoOK{
+				Piece:      libpiece.MultihashToCommpCID(resolvedCommp),
+				Aggregates: []pdp.InfoAcceptedAggregate{},
+			})
+		}
 		if err != nil {
 			// An error looking up the receipt is unexpected (internal),
 			// not a named result the client should interpret — return it.

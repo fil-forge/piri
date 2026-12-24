@@ -35,6 +35,7 @@ type Pieces struct {
 	data      map[string][]byte
 	uploads   map[uuid.UUID]multihash.Multihash
 	removed   []multihash.Multihash
+	resolved  map[string]multihash.Multihash
 	discarded []string
 	writeURL  url.URL
 	readURL   url.URL
@@ -45,6 +46,7 @@ type Pieces struct {
 func NewPieces() *Pieces {
 	return &Pieces{
 		data:     map[string][]byte{},
+		resolved: map[string]multihash.Multihash{},
 		uploads:  map[uuid.UUID]multihash.Multihash{},
 		writeURL: url.URL{Scheme: "pdpfake", Host: "write"},
 		readURL:  url.URL{Scheme: "pdpfake", Host: "read"},
@@ -153,10 +155,20 @@ func (p *Pieces) Resolve(_ context.Context, _ multihash.Multihash) (multihash.Mu
 	panic("pdpfake: Resolve not implemented")
 }
 
-// ResolveToPiece reports "not found" for every blob — the fake does not
+// SetPiece records the piece of a blob, as calculating its commP does.
+func (p *Pieces) SetPiece(blob, piece multihash.Multihash) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.resolved[blob.HexString()] = piece
+}
+
+// ResolveToPiece finds the pieces recorded with SetPiece — the fake does not
 // compute commps. Tests that exercise pdp.Info must compute their own.
-func (p *Pieces) ResolveToPiece(_ context.Context, _ multihash.Multihash) (multihash.Multihash, bool, error) {
-	return nil, false, nil
+func (p *Pieces) ResolveToPiece(_ context.Context, blob multihash.Multihash) (multihash.Multihash, bool, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	piece, ok := p.resolved[blob.HexString()]
+	return piece, ok, nil
 }
 
 func (p *Pieces) ResolveToBlob(_ context.Context, _ multihash.Multihash) (multihash.Multihash, bool, error) {

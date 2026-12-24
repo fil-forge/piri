@@ -53,22 +53,26 @@ func (e *Entry) Enqueue(ctx context.Context, blob multihash.Multihash) (err erro
 		// no new entry. Pieces scheduled for removal (rm_message_hash set)
 		// do NOT count as live: their root is leaving the proof set, so
 		// revived content must ride the pipeline again under a new root.
+		// Roots are matched by the piece's own refs: a commP recorded at
+		// upload has none yet, and a blob that differs only in trailing
+		// zeros shares the v1 commP of another that is live.
 		var live bool
 		if err := tx.QueryRow(`
 			SELECT EXISTS (
 				SELECT 1
 				FROM pdp_piece_mh_to_commp m
+				JOIN pdp_piecerefs r ON r.piece_cid = m.commp
 				WHERE m.mhash = $1
 				  AND (
 					EXISTS (
 						SELECT 1 FROM pdp_data_set_pieces p
-						WHERE p.sub_piece = m.commp_v1
+						WHERE p.pdp_pieceref = r.id
 						  AND p.removed = FALSE
 						  AND p.rm_message_hash IS NULL
 					)
 					OR EXISTS (
 						SELECT 1 FROM pdp_data_set_piece_adds a
-						WHERE a.sub_piece = m.commp_v1
+						WHERE a.pdp_pieceref = r.id
 						  AND a.pieces_added = FALSE
 						  AND (a.add_message_ok IS NULL OR a.add_message_ok = TRUE)
 					)

@@ -1,6 +1,7 @@
 package blob
 
 import (
+	"context"
 	"testing"
 
 	"github.com/fil-forge/libforge/commands/blob"
@@ -8,6 +9,7 @@ import (
 	"github.com/fil-forge/ucantone/did"
 	ucanerrors "github.com/fil-forge/ucantone/errors"
 	"github.com/fil-forge/ucantone/ucan/promise"
+	"github.com/ipfs/go-cid"
 	"github.com/ipfs/go-datastore"
 	dssync "github.com/ipfs/go-datastore/sync"
 	"github.com/multiformats/go-multihash"
@@ -186,4 +188,43 @@ func TestReject_OtherSpaceAllocationRetainsBytes(t *testing.T) {
 	// The last allocation going releases the bytes.
 	require.NoError(t, Reject(t.Context(), w.deps, w.request(t, uploading, digest)))
 	require.Len(t, w.pieces.Removed(), 1)
+}
+
+// receivedMeanwhile returns the pending record as it was before its data was
+// received, as a reject that reads it just before the upload completes does.
+type receivedMeanwhile struct{ *allocationstore.Store }
+
+func (r receivedMeanwhile) GetPending(ctx context.Context, link cid.Cid) (allocation.Pending, error) {
+	p, err := r.Store.GetPending(ctx, link)
+	p.Digest = nil
+	return p, err
+}
+
+// The reject did not lock the blob it learned of last, so what it reads of
+// the blob's claims may be out of date. It asks for the bytes to be removed,
+// and the removal sweep, which locks the blob, keeps them if they are claimed.
+func TestRejectAllocation_AsksForRemovalOfABlobReceivedMeanwhile(t *testing.T) {
+	w := newRejectWorld(t)
+	ctx := t.Context()
+	p := allocation.Pending{
+		Allocation: testutil.RandomCID(t),
+		Space:      testutil.RandomDID(t),
+		Size:       4,
+		DigestCode: multihash.SHA2_256,
+		Cause:      testutil.RandomCID(t),
+		UploadID:   "upload",
+		Digest:     testutil.RandomMultihash(t),
+	}
+	require.NoError(t, w.allocs.PutPending(ctx, p))
+	require.NoError(t, w.allocs.Put(ctx, allocation.Allocation{
+		Allocation: testutil.RandomCID(t),
+		Space:      testutil.RandomDID(t),
+		Blob:       blob.Blob{Digest: p.Digest, Size: 4},
+		Cause:      testutil.RandomCID(t),
+	}))
+	w.deps.Pending = receivedMeanwhile{w.allocs}
+	w.deps.Uploads = w.pieces
+
+	require.NoError(t, RejectAllocation(ctx, w.deps, p.Allocation))
+	require.Contains(t, w.pieces.Removed(), p.Digest)
 }

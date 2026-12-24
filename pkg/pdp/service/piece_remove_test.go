@@ -15,6 +15,7 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/filecoin-project/curio/harmony/harmonydb"
 	commcid "github.com/filecoin-project/go-fil-commcid"
+	"github.com/ipfs/go-cid"
 	"github.com/ipfs/go-datastore"
 	dssync "github.com/ipfs/go-datastore/sync"
 	"github.com/multiformats/go-multihash"
@@ -1097,4 +1098,93 @@ func TestSweep_CancelledRowWithMappingCountsAsHashed(t *testing.T) {
 		}
 	}
 	require.True(t, saw)
+}
+
+// TestSweep_KnownCommPWaitsForALiveTask: with the commP recorded at upload, a
+// blob released while a settle or commp task holds its row has a mapping and
+// no parked piece. The task may still park the piece, so its bytes stay until
+// it is done.
+func TestSweep_KnownCommPWaitsForALiveTask(t *testing.T) {
+	w := setupRemovalTest(t)
+	ctx := t.Context()
+	blob := mustMultihash(t, "blob-known-inflight")
+	commpV2, commpV1 := testPiece(t, "piece-known-inflight")
+	require.NoError(t, w.bs.Put(ctx, blob, 4, bytes.NewReader([]byte("data"))))
+	w.seedMapping(t, blob, commpV2, commpV1)
+	w.seedPipeline(t, blob, "", "")
+	_, err := w.db.Exec(ctx, `
+		INSERT INTO harmony_task (id, posted_time, added_by, name)
+		VALUES (42, now(), 1, 'PDPCommP')
+	`)
+	require.NoError(t, err)
+	require.NoError(t, w.svc.RemovePiece(ctx, blob))
+
+	require.NoError(t, w.svc.processPendingRemovals(ctx, noopChain))
+	require.Equal(t, 1, w.count(t, "pdp_pending_piece_removals"), "removal waits")
+	_, err = w.bs.Get(ctx, blob)
+	require.NoError(t, err, "bytes the task may park are kept")
+
+	_, err = w.db.Exec(ctx, `DELETE FROM harmony_task WHERE id = 42`)
+	require.NoError(t, err)
+	require.NoError(t, w.svc.processPendingRemovals(ctx, noopChain))
+	require.Zero(t, w.count(t, "pdp_pending_piece_removals"))
+	require.Zero(t, w.count(t, "pdp_piece_mh_to_commp"))
+	_, err = w.bs.Get(ctx, blob)
+	require.ErrorIs(t, err, store.ErrNotFound)
+}
+
+// TestReleaseConfirmedRemoval_LeavesABlobBackInThePipeline: a blob accepted
+// and released again after the sweep looked for its pipeline row has a new
+// row, which a task may hold. The next pass cancels it.
+func TestReleaseConfirmedRemoval_LeavesABlobBackInThePipeline(t *testing.T) {
+	w := setupRemovalTest(t)
+	ctx := t.Context()
+	blob := mustMultihash(t, "blob-back")
+	commpV2, commpV1 := testPiece(t, "piece-back")
+	require.NoError(t, w.bs.Put(ctx, blob, 4, bytes.NewReader([]byte("data"))))
+	w.seedMapping(t, blob, commpV2, commpV1)
+	_, err := w.db.Exec(ctx, `
+		INSERT INTO pdp_pending_piece_removals (digest, confirmed_at) VALUES ($1, now())
+	`, []byte(blob))
+	require.NoError(t, err)
+	w.seedPipeline(t, blob, "", "")
+
+	require.NoError(t, w.svc.releaseConfirmedRemoval(ctx, blob, commpV2))
+
+	require.Equal(t, 1, w.count(t, "pdp_pending_piece_removals"))
+	require.Equal(t, 1, w.count(t, "pdp_piece_mh_to_commp"))
+	_, err = w.bs.Get(ctx, blob)
+	require.NoError(t, err)
+}
+
+// TestSweep_RemovesAnUnparkedTwinOfALivePiece: two blobs that differ only in
+// trailing zeros can share a v1 commP. Removing one that was never parked
+// deletes it at once, and leaves the root the other is proven in alone.
+func TestSweep_RemovesAnUnparkedTwinOfALivePiece(t *testing.T) {
+	w := setupRemovalTest(t)
+	ctx := t.Context()
+	live, twin := mustMultihash(t, "blob-live"), mustMultihash(t, "blob-twin")
+	commpV2, commpV1 := testPiece(t, "piece-shared")
+	twinV2, err := commcid.PieceCidV2FromV1(cid.MustParse(commpV1), 1023)
+	require.NoError(t, err)
+	_, rootV1 := testPiece(t, "root-shared")
+	for _, blob := range []multihash.Multihash{live, twin} {
+		require.NoError(t, w.bs.Put(ctx, blob, 4, bytes.NewReader([]byte("data"))))
+	}
+	w.seedMapping(t, live, commpV2, commpV1)
+	w.seedPieceRow(t, 7, rootV1, commpV1, 0, w.seedParkedChain(t, commpV2))
+	w.seedMapping(t, twin, twinV2.String(), commpV1)
+	require.NoError(t, w.svc.RemovePiece(ctx, twin))
+
+	var sent []sentDeletions
+	require.NoError(t, w.svc.processPendingRemovals(ctx, recordingSend(&sent)))
+
+	require.Empty(t, sent, "the live blob's root is not retired")
+	require.Zero(t, w.count(t, "pdp_pending_piece_removals"))
+	require.Equal(t, 1, w.count(t, "pdp_data_set_pieces"))
+	require.Equal(t, 1, w.count(t, "pdp_piecerefs"))
+	_, err = w.bs.Get(ctx, twin)
+	require.ErrorIs(t, err, store.ErrNotFound)
+	_, err = w.bs.Get(ctx, live)
+	require.NoError(t, err)
 }

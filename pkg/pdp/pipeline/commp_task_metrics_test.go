@@ -5,12 +5,14 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/ipfs/go-cid"
 	"github.com/multiformats/go-multihash"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel/attribute"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 
+	"github.com/fil-forge/piri/pkg/pdp/aggregation/aggregator"
 	"github.com/fil-forge/piri/pkg/pdp/types"
 )
 
@@ -126,4 +128,40 @@ type failingCommP struct {
 
 func (f failingCommP) CalculateCommP(context.Context, multihash.Multihash) (types.CalculateCommPResponse, error) {
 	return types.CalculateCommPResponse{}, f.err
+}
+
+// knownCommP is a piece API that answers every blob with res, and parks
+// nothing.
+type knownCommP struct {
+	types.PieceAPI
+	res types.CalculateCommPResponse
+}
+
+func (k knownCommP) CalculateCommP(context.Context, multihash.Multihash) (types.CalculateCommPResponse, error) {
+	return k.res, nil
+}
+
+func (knownCommP) ParkPiece(context.Context, types.ParkPieceRequest) error { return nil }
+
+func TestCommPTaskDo_TellsRunsThatHashedFromThoseThatReusedACommP(t *testing.T) {
+	for want, hashed := range map[string]bool{commpOutcomeOK: true, commpOutcomeReused: false} {
+		t.Run(want, func(t *testing.T) {
+			p := newTestPipeline(t)
+			m, reader := newRecordedCommPTaskMetrics(t)
+			p.commp.metrics = m
+			p.commp.agg = NewAggregateTask(p.db, nil, aggregator.Policy{})
+			p.commp.agg.Adder(fakeAdder(t, p.db))
+			blob, v2, _ := testBlobAndPiece(t, "any-blob")
+			p.commp.api = knownCommP{res: types.CalculateCommPResponse{PieceCID: cid.MustParse(v2), Hashed: hashed}}
+			_, err := p.db.Exec(t.Context(), `
+				INSERT INTO pdp_blob_pipeline (digest, commp_task_id) VALUES ($1, 7)
+			`, []byte(blob))
+			require.NoError(t, err)
+
+			_, err = p.commp.Do(t.Context(), 7, func() bool { return true })
+			require.NoError(t, err)
+
+			require.Equal(t, map[string]uint64{want: 1}, collectRunsByOutcome(t, reader))
+		})
+	}
 }

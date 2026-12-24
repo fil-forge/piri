@@ -1,6 +1,7 @@
 package rpc_test
 
 import (
+	"bytes"
 	"testing"
 
 	"github.com/fil-forge/libforge/commands/pdp"
@@ -8,6 +9,8 @@ import (
 	"github.com/fil-forge/ucantone/server/middleware"
 	"github.com/fil-forge/ucantone/ucan/delegation"
 	"github.com/fil-forge/ucantone/ucan/invocation"
+	commcid "github.com/filecoin-project/go-fil-commcid"
+	"github.com/stretchr/testify/require"
 )
 
 // /pdp/info answers whether a blob has been aggregated yet. It is open about
@@ -47,4 +50,33 @@ func (s *RPCSuite) TestPDPInfo_RequiresDelegatedInvocation() {
 		))(t)
 		assertReceiptFailure(t, s.sendInvocation(t, inv), middleware.SelfSignedInvocationErrorName)
 	})
+}
+
+// A blob's commP can be recorded while it is uploaded, long before the blob
+// is aggregated and has a /pdp/accept receipt.
+func (s *RPCSuite) TestPDPInfo_CommPKnownBeforeAggregation() {
+	t := s.T()
+	blob := testutil.RandomMultihash(t)
+	commitment := bytes.Repeat([]byte{1}, 32)
+	piece := testutil.Must(commcid.DataCommitmentToPieceCidv2(commitment, 1024))(t)
+	s.Pieces.SetPiece(blob, piece.Hash())
+
+	proof := testutil.Must(delegation.Delegate(
+		s.ServiceID, s.UploadServiceIdentity.DID(), s.ServiceID.DID(), pdp.Info.Command,
+	))(t)
+	inv := testutil.Must(pdp.Info.Invoke(
+		s.UploadServiceIdentity,
+		s.ServiceID.DID(),
+		&pdp.InfoArguments{Blob: blob},
+		invocation.WithAudience(s.ServiceID.DID()),
+		invocation.WithProofs(proof.Link()),
+	))(t)
+	rcpt := s.sendInvocationWithProofs(t, inv, proof)
+	assertReceiptOK(t, rcpt)
+
+	okBytes, _ := rcpt.Out().Unpack()
+	var ok pdp.InfoOK
+	require.NoError(t, ok.UnmarshalCBOR(bytes.NewReader(okBytes)))
+	require.Equal(t, piece.String(), ok.Piece.String())
+	require.Empty(t, ok.Aggregates)
 }

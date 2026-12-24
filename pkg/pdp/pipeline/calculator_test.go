@@ -9,6 +9,7 @@ import (
 	"github.com/filecoin-project/curio/harmony/harmonydb"
 	"github.com/filecoin-project/curio/harmony/harmonytask"
 	commcid "github.com/filecoin-project/go-fil-commcid"
+	"github.com/ipfs/go-cid"
 	"github.com/multiformats/go-multihash"
 	"github.com/stretchr/testify/require"
 
@@ -205,4 +206,43 @@ func seedLivePiece(t *testing.T, db *harmonydb.DB, blob multihash.Multihash, v2,
 		VALUES (1, $1, '0xadd', 0, 7, $2, 0, 1024, $3, $4, $5)
 	`, v1, v1, pieceRefID, rmHash, removed)
 	require.NoError(t, err)
+}
+
+// TestEnqueue_AcceptsAZeroPaddedTwinOfLiveContent: two blobs that differ only
+// in trailing zeros can share a v1 commP. One that is live does not put the
+// other, whose commP was recorded at upload, on chain.
+func TestEnqueue_AcceptsAZeroPaddedTwinOfLiveContent(t *testing.T) {
+	e, db := newTestEntry(t)
+	live, v2, v1 := testBlobAndPiece(t, "blob-live")
+	seedLivePiece(t, db, live, v2, v1, nil, false)
+	twin, _, _ := testBlobAndPiece(t, "blob-twin")
+	twinV2, err := commcid.PieceCidV2FromV1(cid.MustParse(v1), 1023)
+	require.NoError(t, err)
+	_, err = db.Exec(t.Context(), `
+		INSERT INTO pdp_piece_mh_to_commp (mhash, size, commp, commp_v1) VALUES ($1, 1023, $2, $3)
+	`, []byte(twin), twinV2.String(), v1)
+	require.NoError(t, err)
+
+	require.NoError(t, e.Enqueue(t.Context(), twin))
+	n, claimed := pipelineRows(t, db)
+	require.Equal(t, 1, n)
+	require.Equal(t, 1, claimed)
+}
+
+// TestEnqueue_KnownCommPWaitsOutTheDelay: a commP recorded at upload does not
+// bring the blob's aggregation forward.
+func TestEnqueue_KnownCommPWaitsOutTheDelay(t *testing.T) {
+	p := newTestPipeline(t)
+	*p.delay = time.Hour
+	blob, v2, v1 := testBlobAndPiece(t, "blob-known")
+	_, err := p.db.Exec(t.Context(), `
+		INSERT INTO pdp_piece_mh_to_commp (mhash, size, commp, commp_v1) VALUES ($1, 4, $2, $3)
+	`, []byte(blob), v2, v1)
+	require.NoError(t, err)
+
+	require.NoError(t, p.entry.Enqueue(t.Context(), blob))
+	p.bored(t)
+	n, claimed := pipelineRows(t, p.db)
+	require.Equal(t, 1, n)
+	require.Zero(t, claimed)
 }

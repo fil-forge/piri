@@ -20,9 +20,25 @@ type ProofCacheStore interface {
 	AddPDPLayer(ctx context.Context, pieceCidV2 cid.Cid, layer []indexstore.NodeDigest) error
 }
 
+// needsCacheLayer reports whether a piece is proven from a cache layer: only
+// one above Curio's cache threshold is.
+func needsCacheLayer(paddedSize int64) bool {
+	return paddedSize > int64(proof.MIN_PADDED_PIECE_SIZE_FOR_CACHE)
+}
+
+// addCacheLayer stores a layer that a commP calculation returned, in the
+// caller's transaction when the context carries one.
+func (p *PDPService) addCacheLayer(ctx context.Context, pieceCID cid.Cid, hashes [][32]byte) error {
+	layerIdx := commp.SnapshotLayerIndex(pdpv0.PaddedReadSize)
+	layer := make([]indexstore.NodeDigest, len(hashes))
+	for i, hash := range hashes {
+		layer[i] = indexstore.NodeDigest{Layer: layerIdx, Index: int64(i), Hash: hash}
+	}
+	return p.proofCache.AddPDPLayer(ctx, pieceCID, layer)
+}
+
 func (p *PDPService) ParkPiece(ctx context.Context, params types.ParkPieceRequest) error {
-	// Only a piece above Curio's cache threshold is proven from a cache layer.
-	needsLayer := params.PaddedSize > int64(proof.MIN_PADDED_PIECE_SIZE_FOR_CACHE)
+	needsLayer := needsCacheLayer(params.PaddedSize)
 	_, err := p.db.BeginTransaction(ctx, func(tx *harmonydb.Tx) (bool, error) {
 		// 1. Create a long-term parked piece entry (marked complete since it's already in PDPStore).
 		var pieceID int64
@@ -59,16 +75,12 @@ func (p *PDPService) ParkPiece(ctx context.Context, params types.ParkPieceReques
 
 	// Store the layer only once the ref is committed: the database drops a
 	// layer along with the piece's last ref, so one stored for a piece that is
-	// never parked would stay for good. The SaveCache task the ref is flagged
-	// for checks the layer, and reads the piece to build it if it is missing,
-	// so a failure here costs only that read.
+	// never parked would stay for good. A commP recorded with an upload has
+	// its layer stored already and passes none here. The SaveCache task the
+	// ref is flagged for checks the layer, and reads the piece to build it if
+	// it is missing, so a failure here costs only that read.
 	if needsLayer && len(params.CacheLayer) > 0 {
-		layerIdx := commp.SnapshotLayerIndex(pdpv0.PaddedReadSize)
-		layer := make([]indexstore.NodeDigest, len(params.CacheLayer))
-		for i, hash := range params.CacheLayer {
-			layer[i] = indexstore.NodeDigest{Layer: layerIdx, Index: int64(i), Hash: hash}
-		}
-		if err := p.proofCache.AddPDPLayer(ctx, params.PieceCID, layer); err != nil {
+		if err := p.addCacheLayer(ctx, params.PieceCID, params.CacheLayer); err != nil {
 			log.Warnw("storing a parked piece's proof cache layer; the save-cache task will build it", "piece", params.PieceCID, "error", err)
 		}
 	}

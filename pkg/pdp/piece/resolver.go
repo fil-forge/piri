@@ -83,6 +83,7 @@ func (r *StoreResolver) ResolveToBlob(ctx context.Context, piece multihash.Multi
 	}
 
 	var mhash []byte
+	parked := true
 	switch dmh.Code {
 	case uint64(multicodec.Fr32Sha256Trunc254Padbintree):
 		err = r.db.QueryRow(ctx, `SELECT mhash FROM pdp_piece_mh_to_commp WHERE commp = $1`,
@@ -92,8 +93,14 @@ func (r *StoreResolver) ResolveToBlob(ctx context.Context, piece multihash.Multi
 		if cerr != nil {
 			return nil, false, fmt.Errorf("failed to build v1 piece CID: %w", cerr)
 		}
-		err = r.db.QueryRow(ctx, `SELECT mhash FROM pdp_piece_mh_to_commp WHERE commp_v1 = $1`,
-			v1.String()).Scan(&mhash)
+		// Blobs that differ only in trailing zeros can share a v1 commP. One
+		// that is not parked is not proven and may be about to be removed, so
+		// it is the answer only when there is no other, and is not cached.
+		err = r.db.QueryRow(ctx, `
+			SELECT m.mhash, EXISTS (SELECT 1 FROM pdp_piecerefs r WHERE r.piece_cid = m.commp) AS parked
+			FROM pdp_piece_mh_to_commp m WHERE m.commp_v1 = $1
+			ORDER BY parked DESC LIMIT 1
+		`, v1.String()).Scan(&mhash, &parked)
 	default:
 		return nil, false, fmt.Errorf("cannot resolve piece with codec %s to blob", multicodec.Code(dmh.Code).String())
 	}
@@ -103,7 +110,9 @@ func (r *StoreResolver) ResolveToBlob(ctx context.Context, piece multihash.Multi
 		}
 		return nil, false, fmt.Errorf("failed to read database: %w", err)
 	}
-	r.cache.Add(piece.String(), multihash.Multihash(mhash))
+	if parked {
+		r.cache.Add(piece.String(), multihash.Multihash(mhash))
+	}
 	return multihash.Multihash(mhash), true, nil
 }
 

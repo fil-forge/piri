@@ -343,7 +343,11 @@ type CommpConfig struct {
 	// (the key absent) sizes it from the CPU quota at each start, see
 	// commp.MaxTasks; init leaves it out so the default follows the quota of
 	// wherever the node runs.
-	MaxTasks uint           `mapstructure:"max_tasks" toml:"max_tasks,omitzero"`
+	MaxTasks uint `mapstructure:"max_tasks" toml:"max_tasks,omitzero"`
+	// Inline calculates an upload's commP while it is received, so the commP
+	// task does not read the blob back. omitempty, since the encoder ignores
+	// omitzero on a bool.
+	Inline   bool           `mapstructure:"inline" toml:"inline,omitempty"`
 	JobQueue JobQueueConfig `mapstructure:"job_queue" toml:"job_queue,omitempty"`
 }
 
@@ -472,9 +476,11 @@ func (c AggregationConfig) ToAppConfig() (app.AggregationConfig, error) {
 	}
 	return app.AggregationConfig{
 		CommP: app.CommpConfig{
-			Delay:    delay,
-			MaxTasks: c.CommP.MaxTasks,
-			JobQueue: commpJobQueueCfg,
+			Delay:               delay,
+			MaxTasks:            c.CommP.MaxTasks,
+			Inline:              c.CommP.Inline,
+			InlineRecordTimeout: commp.InlineRecordTimeout,
+			JobQueue:            commpJobQueueCfg,
 		},
 		Aggregator: aggregatorCfg,
 		Manager:    managerCfg,

@@ -35,7 +35,7 @@ const queueRemovalTimeout = 10 * time.Second
 // at a time: a client retrying a PUT that is still being received waits for
 // it, then finds the upload complete and is refused, instead of completing
 // the same upload twice and undoing the first.
-func (p *PDPService) UploadPiece(ctx context.Context, pieceUpload types.PieceUpload) (retErr error) {
+func (p *PDPService) UploadPiece(ctx context.Context, pieceUpload types.PieceUpload) error {
 	defer p.uploadLocks.Lock(pieceUpload.ID.String())()
 	var checkHash []byte
 	var checkSize int64
@@ -49,6 +49,12 @@ func (p *PDPService) UploadPiece(ctx context.Context, pieceUpload types.PieceUpl
 		}
 		return types.WrapError(types.KindInternal, "failed to query for piece upload", err)
 	}
+	return p.receiveUpload(ctx, pieceUpload, checkHash, checkSize, checkHashCodec, allocationLink)
+}
+
+// receiveUpload verifies, stores and completes an upload, given what its row
+// records.
+func (p *PDPService) receiveUpload(ctx context.Context, pieceUpload types.PieceUpload, checkHash []byte, checkSize int64, checkHashCodec string, allocationLink *string) error {
 	lg := log.With("upload_id", pieceUpload.ID, "digest", multihash.Multihash(checkHash).String(), "size", checkSize)
 
 	// Re-check the declared size against current policy. The allocation that
@@ -66,6 +72,16 @@ func (p *PDPService) UploadPiece(ctx context.Context, pieceUpload types.PieceUpl
 		return types.NewErrorf(types.KindInvalidInput, "unknown hash code: %s", checkHashCodec)
 	}
 
+	// With inline commP on, the bytes that verify the upload's SHA-256 also
+	// calculate its commP, which is recorded once the upload completes.
+	h := hasher()
+	var inline *inlineHash
+	if p.cfg.Aggregation.CommP.Inline && checkHashCodec == multicodec.Sha2_256.String() {
+		inline = newInlineHash(h)
+		h = inline
+		defer func() { p.commPHashed.record(ctx, commpSourceUpload, inline.close()) }()
+	}
+
 	if len(checkHash) == 0 {
 		if allocationLink == nil {
 			return types.NewErrorf(types.KindInternal, "upload %s has neither a digest nor an allocation", pieceUpload.ID)
@@ -74,7 +90,7 @@ func (p *PDPService) UploadPiece(ctx context.Context, pieceUpload types.PieceUpl
 		if err != nil {
 			return types.WrapError(types.KindInternal, "failed to parse upload allocation", err)
 		}
-		return p.uploadUnhashedPiece(ctx, pieceUpload, uint64(checkSize), hasher, link)
+		return p.uploadUnhashedPiece(ctx, pieceUpload, uint64(checkSize), h, inline, link)
 	}
 
 	mh, err := multihash.Decode(checkHash)
@@ -85,7 +101,7 @@ func (p *PDPService) UploadPiece(ctx context.Context, pieceUpload types.PieceUpl
 	// Bound the body by the size the allocation declared, so an over-long
 	// upload is cut off mid-stream instead of being written to the blobstore
 	// in full and only then rejected by the digest compare.
-	vr, err := verifyread.New(pieceUpload.Data, hasher(), mh.Digest,
+	vr, err := verifyread.New(pieceUpload.Data, h, mh.Digest,
 		verifyread.WithExpectedSize(uint64(checkSize)))
 	if err != nil {
 		return types.WrapError(types.KindInternal, "failed to create verification reader", err)
@@ -156,6 +172,9 @@ func (p *PDPService) UploadPiece(ctx context.Context, pieceUpload types.PieceUpl
 		return merr.ErrorOrNil()
 	}
 
+	if inline != nil {
+		p.recordInlineCommp(ctx, inline, checkHash, uint64(checkSize))
+	}
 	return nil
 }
 
@@ -176,7 +195,9 @@ func (p *PDPService) UploadPiece(ctx context.Context, pieceUpload types.PieceUpl
 // Until step 3 the upload can be retried, and a retry repeats every step. If
 // the allocation is released while the upload completes, step 3 finds the
 // row gone, and the upload undoes steps 1 and 2 and drops its data.
-func (p *PDPService) uploadUnhashedPiece(ctx context.Context, pieceUpload types.PieceUpload, size uint64, hasher func() hash.Hash, link cid.Cid) error {
+//
+// h hashes the data; inline is h when it also calculates the commP, else nil.
+func (p *PDPService) uploadUnhashedPiece(ctx context.Context, pieceUpload types.PieceUpload, size uint64, h hash.Hash, inline *inlineHash, link cid.Cid) error {
 	lg := log.With("upload_id", pieceUpload.ID, "allocation", link, "size", size)
 	pending, err := p.allocationStore.GetPending(ctx, link)
 	if err != nil {
@@ -186,7 +207,7 @@ func (p *PDPService) uploadUnhashedPiece(ctx context.Context, pieceUpload types.
 		return types.WrapError(types.KindInternal, "failed to get pending allocation", err)
 	}
 
-	vr, err := verifyread.NewHashing(pieceUpload.Data, hasher(), verifyread.WithExpectedSize(size))
+	vr, err := verifyread.NewHashing(pieceUpload.Data, h, verifyread.WithExpectedSize(size))
 	if err != nil {
 		return types.WrapError(types.KindInternal, "failed to create hashing reader", err)
 	}
@@ -285,6 +306,9 @@ func (p *PDPService) uploadUnhashedPiece(ctx context.Context, pieceUpload types.
 	}
 	if discarded {
 		return p.releaseDiscardedUpload(ctx, id, pending)
+	}
+	if inline != nil {
+		p.recordInlineCommp(ctx, inline, digest, size)
 	}
 	lg.Infow("received upload without a digest", "blob", digestutil.Format(digest), "duplicate", held)
 	return nil

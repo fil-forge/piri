@@ -11,6 +11,8 @@ import (
 	"github.com/filecoin-project/curio/market/indexstore"
 	"github.com/filecoin-project/curio/tasks/pdpv0"
 	"github.com/ipfs/go-cid"
+
+	"github.com/fil-forge/piri/pkg/database/harmonytx"
 )
 
 // proofCacheStore keeps pdpv0's proof cache layers in pdp_proof_cache_layers,
@@ -25,6 +27,7 @@ func newProofCacheStore(db *harmonydb.DB) *proofCacheStore {
 	return &proofCacheStore{db: db}
 }
 
+// AddPDPLayer joins the transaction ctx carries, if any.
 func (s *proofCacheStore) AddPDPLayer(ctx context.Context, pieceCidV2 cid.Cid, layer []indexstore.NodeDigest) error {
 	if len(layer) == 0 {
 		return fmt.Errorf("caching an empty layer for piece %s", pieceCidV2)
@@ -37,11 +40,14 @@ func (s *proofCacheStore) AddPDPLayer(ctx context.Context, pieceCidV2 cid.Cid, l
 		}
 		nodes = append(nodes, node.Hash[:]...)
 	}
-	if _, err := s.db.Exec(ctx, `
-		INSERT INTO pdp_proof_cache_layers (piece_cid, layer_index, nodes)
-		VALUES ($1, $2, $3)
-		ON CONFLICT (piece_cid, layer_index) DO UPDATE SET nodes = EXCLUDED.nodes`,
-		pieceCidV2.String(), layerIdx, nodes); err != nil {
+	if err := harmonytx.Run(ctx, s.db, func(_ context.Context, tx *harmonydb.Tx) error {
+		_, err := tx.Exec(`
+			INSERT INTO pdp_proof_cache_layers (piece_cid, layer_index, nodes)
+			VALUES ($1, $2, $3)
+			ON CONFLICT (piece_cid, layer_index) DO UPDATE SET nodes = EXCLUDED.nodes`,
+			pieceCidV2.String(), layerIdx, nodes)
+		return err
+	}); err != nil {
 		return fmt.Errorf("saving layer %d of piece %s: %w", layerIdx, pieceCidV2, err)
 	}
 	return nil

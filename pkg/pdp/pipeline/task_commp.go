@@ -28,7 +28,8 @@ const CommPTaskName = "PDPCommP"
 // poller, on this node or another.
 const boredClaimLimit = 256
 
-// CommPTask computes a blob's commP and parks the piece, then hands the
+// CommPTask computes a blob's commP, unless it was recorded with the upload
+// (pdp.aggregation.commp.inline), and parks the piece, then hands the
 // pipeline row to the aggregation stage. One task per pdp_blob_pipeline row,
 // claimed via commp_task_id. Every step is idempotent — CalculateCommP
 // dedups its mapping, parking is skipped when the piece already has refs,
@@ -120,11 +121,15 @@ func (t *CommPTask) Do(ctx context.Context, taskID harmonytask.TaskID, stillOwne
 	// the extras, since a claimed commp_task_id is never cleared.
 	blob := multihash.Multihash(rows[0].Blob)
 
-	hashed := rows[0].Commp == nil
-	if hashed {
+	outcomeDone := commpOutcomeSkipped
+	if rows[0].Commp == nil {
 		res, err := t.api.CalculateCommP(ctx, blob)
 		if err != nil {
 			return false, fmt.Errorf("calculating commp for %s: %w", blob.String(), err)
+		}
+		outcomeDone = commpOutcomeReused
+		if res.Hashed {
+			outcomeDone = commpOutcomeOK
 		}
 		log.Infow("calculated commp", "blob", blob.String(), "piece", res.PieceCID.String())
 
@@ -158,10 +163,7 @@ func (t *CommPTask) Do(ctx context.Context, taskID harmonytask.TaskID, stillOwne
 	// Handoff: spawn the aggregation task for this piece. Dedup on
 	// agg_task_id; if the row vanished (cancelled) this is a rollback-noop.
 	t.agg.spawn(ctx, blob)
-	outcome = commpOutcomeSkipped
-	if hashed {
-		outcome = commpOutcomeOK
-	}
+	outcome = outcomeDone
 	return true, nil
 }
 
