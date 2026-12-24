@@ -481,7 +481,7 @@ full, raise `max_tasks` and restart.
 | `piri_pdp_commp_claimed_blobs_oldest_seconds` | seconds | | How long the oldest of those has been past the delay |
 | `piri_pdp_commp_max_tasks` | count | | CommP tasks the node runs at once |
 | `piri_pdp_pipeline_cancelled` | count | `stage` | Blobs released before aggregation. `before_commp` ones cost no CommP and no on-chain root; `after_commp` ones had their CommP computed, by a CommP task or, with `inline` on, during the upload, and finalization cleans that up |
-| `piri_pdp_pipeline_cancelled_age_seconds` | seconds | `stage` | Age of each cancelled blob since acceptance. The share of `before_commp` cancellations under the delay is what the delay is saving; the histogram's shape says whether a shorter or longer delay would save more |
+| `piri_pdp_pipeline_cancelled_age_seconds` | seconds | `stage` | Age of each cancelled blob since acceptance. The share of cancellations under the delay is what the delay is saving: an on-chain root each, and CommP too for `before_commp` ones. With `inline` on nearly all are `after_commp`, so count both stages. The histogram's shape says whether a shorter or longer delay would save more |
 | `piri_pdp_aggregated_blobs` | count | | Blobs folded into an aggregate whose root has not been added on chain |
 | `piri_pdp_aggregated_blobs_oldest_seconds` | seconds | | How long ago the oldest of those was folded; 0 when there are none |
 

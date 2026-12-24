@@ -476,10 +476,11 @@ func (c AggregationConfig) ToAppConfig() (app.AggregationConfig, error) {
 	}
 	return app.AggregationConfig{
 		CommP: app.CommpConfig{
-			Delay:    delay,
-			MaxTasks: c.CommP.MaxTasks,
-			Inline:   c.CommP.Inline,
-			JobQueue: commpJobQueueCfg,
+			Delay:               delay,
+			MaxTasks:            c.CommP.MaxTasks,
+			Inline:              c.CommP.Inline,
+			InlineRecordTimeout: commp.InlineRecordTimeout,
+			JobQueue:            commpJobQueueCfg,
 		},
 		Aggregator: aggregatorCfg,
 		Manager:    managerCfg,

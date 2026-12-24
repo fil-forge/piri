@@ -8,12 +8,16 @@ import (
 	"io"
 	"testing"
 	"testing/synctest"
+	"time"
 
 	"github.com/filecoin-project/curio/harmony/harmonydb"
 	"github.com/filecoin-project/curio/lib/proof"
 	"github.com/filecoin-project/curio/market/indexstore"
 	"github.com/google/uuid"
 	"github.com/ipfs/go-cid"
+	"github.com/ipfs/go-datastore"
+	dssync "github.com/ipfs/go-datastore/sync"
+	"github.com/multiformats/go-multicodec"
 	"github.com/multiformats/go-multihash"
 	"github.com/stretchr/testify/require"
 
@@ -25,6 +29,7 @@ import (
 	"github.com/fil-forge/piri/pkg/store"
 	"github.com/fil-forge/piri/pkg/store/allocationstore"
 	"github.com/fil-forge/piri/pkg/store/allocationstore/allocation"
+	"github.com/fil-forge/piri/pkg/store/blobstore"
 )
 
 // writeInChunks writes data in pieces of n bytes, as an upload arrives.
@@ -153,7 +158,57 @@ func TestInlineHash_ClosedWhileWritten(t *testing.T) {
 	})
 }
 
-// The tests below run uploads against a real harmonydb.
+// An upload that fails stops its calculator, which synctest.Test checks, and
+// what it hashed is still counted.
+func TestReceiveUpload_FailureStopsTheCalculatorAndCountsItsBytes(t *testing.T) {
+	data := testutil.RandomBytes(t, 1<<20)
+	digest := randomMultihash(t, data)
+	cutOff := errors.New("connection reset")
+	synctest.Test(t, func(t *testing.T) {
+		m, hashed := collectHashedBytes(t)
+		base := blobstore.NewDatastoreStore(dssync.MutexWrap(datastore.NewMapDatastore()))
+		svc := &PDPService{blobstore: blobstore.NewStagingStore(base, nil), commPHashed: m}
+		svc.cfg.Aggregation.CommP.Inline = true
+
+		half := len(data) / 2
+		body := io.MultiReader(bytes.NewReader(data[:half]), errReader{cutOff})
+		err := svc.receiveUpload(t.Context(), types.PieceUpload{Data: body}, digest, int64(len(data)), multicodec.Sha2_256.String(), nil)
+
+		require.ErrorIs(t, err, cutOff)
+		require.Equal(t, map[string]int64{"upload": int64(half)}, hashed())
+	})
+}
+
+// stuckBlobs is a store that does not answer when asked for a blob's lock.
+type stuckBlobs struct {
+	allocationstore.AllocationStore
+}
+
+func (stuckBlobs) TryLockBlob(ctx context.Context, _ multihash.Multihash) (bool, error) {
+	<-ctx.Done()
+	return false, ctx.Err()
+}
+
+// A database that does not answer holds up the response for the timeout and
+// no longer. harmonydb connects on a transaction's first query, and this one
+// makes none.
+func TestRecordInlineCommp_GivesUpOnAStuckDatabase(t *testing.T) {
+	data := testutil.RandomBytes(t, 4096)
+	synctest.Test(t, func(t *testing.T) {
+		svc := &PDPService{db: &harmonydb.DB{}, allocationStore: stuckBlobs{}}
+		svc.cfg.Aggregation.CommP.InlineRecordTimeout = time.Second
+		h := newInlineHash(sha256.New())
+		defer h.close()
+		writeInChunks(t, h, data, len(data))
+
+		start := time.Now()
+		svc.recordInlineCommp(t.Context(), h, randomMultihash(t, data), uint64(len(data)))
+		require.Equal(t, time.Second, time.Since(start))
+	})
+}
+
+// The tests below run uploads against a real harmonydb. Recording has no time
+// limit in them.
 
 // layerTable stores layers as the node's store does, so that the schema's
 // triggers see them.

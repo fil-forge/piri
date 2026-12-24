@@ -311,4 +311,5 @@ func TestCommpConfig_Inline(t *testing.T) {
 	got, err = cfg.ToAppConfig()
 	require.NoError(t, err)
 	assert.True(t, got.CommP.Inline)
+	assert.Positive(t, got.CommP.InlineRecordTimeout, "recording must not hold up a response for good")
 }

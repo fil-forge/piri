@@ -32,6 +32,13 @@ const DefaultDelay = time.Hour
 // than any deletion pattern justifies.
 const MaxDelay = 30 * 24 * time.Hour
 
+// InlineRecordTimeout bounds how long the database can delay an upload's
+// response while the commP calculated during the upload is recorded, waiting
+// for a connection included. Giving up costs one read of the blob by the
+// commP task. The response also waits for the calculator to finish, before
+// this and outside it.
+const InlineRecordTimeout = 250 * time.Millisecond
+
 // Policy reads the delay between a blob's acceptance and its commP task. The
 // read function is called at every claim, so a change applies to blobs
 // already waiting. The zero Policy has no delay.

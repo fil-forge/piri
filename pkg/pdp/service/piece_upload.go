@@ -35,7 +35,7 @@ const queueRemovalTimeout = 10 * time.Second
 // at a time: a client retrying a PUT that is still being received waits for
 // it, then finds the upload complete and is refused, instead of completing
 // the same upload twice and undoing the first.
-func (p *PDPService) UploadPiece(ctx context.Context, pieceUpload types.PieceUpload) (retErr error) {
+func (p *PDPService) UploadPiece(ctx context.Context, pieceUpload types.PieceUpload) error {
 	defer p.uploadLocks.Lock(pieceUpload.ID.String())()
 	var checkHash []byte
 	var checkSize int64
@@ -49,6 +49,12 @@ func (p *PDPService) UploadPiece(ctx context.Context, pieceUpload types.PieceUpl
 		}
 		return types.WrapError(types.KindInternal, "failed to query for piece upload", err)
 	}
+	return p.receiveUpload(ctx, pieceUpload, checkHash, checkSize, checkHashCodec, allocationLink)
+}
+
+// receiveUpload verifies, stores and completes an upload, given what its row
+// records.
+func (p *PDPService) receiveUpload(ctx context.Context, pieceUpload types.PieceUpload, checkHash []byte, checkSize int64, checkHashCodec string, allocationLink *string) error {
 	lg := log.With("upload_id", pieceUpload.ID, "digest", multihash.Multihash(checkHash).String(), "size", checkSize)
 
 	// Re-check the declared size against current policy. The allocation that

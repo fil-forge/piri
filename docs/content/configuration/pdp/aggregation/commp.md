@@ -28,10 +28,10 @@ feeds it less). [`max_tasks`](#max_tasks) bounds how many run at once.
 How long an accepted blob waits before its CommP is calculated and it enters aggregation. The blob is
 retrievable throughout; only its first proof moves later by this much.
 
-A blob deleted inside the delay costs nothing: no CommP, no parked piece, and no root added on-chain
-that its removal would then retire. Deletions of freshly written data cluster in the first minutes
-after writing and tail off within about an hour, so the default of one hour saves nearly all the
-work a delay can save. Lengthening it past that buys little; shortening it to `0` makes every blob
+A blob deleted inside the delay costs no CommP (unless [`inline`](#inline) is on, which calculates it during
+the upload), no parked piece, and no root added on-chain that its removal would then retire. Deletions of
+freshly written data cluster in the first minutes after writing and tail off within about an hour, so the
+default of one hour saves nearly all the work a delay can save. Lengthening it past that buys little; shortening it to `0` makes every blob
 enter CommP at acceptance.
 
 The setting is read when a blob is claimed, so a change applies to blobs already waiting. Setting it
@@ -81,8 +81,9 @@ Turn it on when reading blobs back is what limits the blob store. It is off by d
   for the largest pieces, when hashing falls behind the upload. It holds about 1 MB while hashing keeps up.
 
 CommP is recorded only for uploads named by a SHA-256 digest, or allocated without a digest. Recording it never
-fails an upload, and holds up its response for at most a quarter of a second. When it is not recorded, the CommP
-task reads and hashes the blob as it does without `inline`.
+fails an upload. The response waits for hashing to finish, which takes longer when the node is short of CPU, and
+then at most a quarter of a second for the database. When CommP is not recorded, the CommP task reads and hashes the
+blob as it does without `inline`.
 
 The setting can be turned on or off at any restart; blobs already stored are not affected. For the first `delay`
 after turning it on, the node hashes new uploads and the blobs uploaded before the restart, so plan for the CPU of

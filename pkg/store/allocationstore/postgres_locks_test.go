@@ -79,18 +79,33 @@ func TestTryLockBlob_DoesNotWait(t *testing.T) {
 	s := NewPostgresStore(db)
 	digest := testutil.RandomMultihash(t)
 
-	require.NoError(t, harmonytx.Run(t.Context(), db, func(ctx context.Context, _ *harmonydb.Tx) error {
-		if err := s.LockBlob(ctx, digest); err != nil {
-			return err
-		}
-		// Outside ctx, so in a transaction of its own.
-		locked, err := s.TryLockBlob(t.Context(), digest)
-		require.NoError(t, err)
-		require.False(t, locked)
-		return nil
-	}))
+	// The holder has a goroutine of its own: harmonydb refuses a transaction
+	// started from inside another's callback.
+	holding, finish := make(chan struct{}), make(chan struct{})
+	held := make(chan error, 1)
+	go func() {
+		held <- harmonytx.Run(t.Context(), db, func(ctx context.Context, _ *harmonydb.Tx) error {
+			if err := s.LockBlob(ctx, digest); err != nil {
+				return err
+			}
+			close(holding)
+			<-finish
+			return nil
+		})
+	}()
+	select {
+	case <-holding:
+	case err := <-held:
+		t.Fatalf("the holder did not take the lock: %v", err)
+	}
 
 	locked, err := s.TryLockBlob(t.Context(), digest)
+	close(finish)
+	require.NoError(t, err)
+	require.False(t, locked)
+	require.NoError(t, <-held)
+
+	locked, err = s.TryLockBlob(t.Context(), digest)
 	require.NoError(t, err)
 	require.True(t, locked, "free once the holder committed")
 }

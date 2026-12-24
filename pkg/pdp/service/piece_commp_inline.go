@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"hash"
 	"sync"
-	"time"
 
 	"github.com/filecoin-project/curio/harmony/harmonydb"
 	"github.com/filecoin-project/curio/tasks/pdpv0"
@@ -18,11 +17,6 @@ import (
 	"github.com/fil-forge/piri/pkg/database/harmonytx"
 	"github.com/fil-forge/piri/pkg/pdp/types"
 )
-
-// recordCommpTimeout bounds how long recording an upload's commP can delay
-// its response, waiting for a database connection included. Giving up costs
-// one read of the blob by the commP task.
-const recordCommpTimeout = 250 * time.Millisecond
 
 // inlineHash is the hash an upload is verified with. It feeds the same bytes
 // to a commP calculator. A calculator error never fails the upload: it only
@@ -110,8 +104,12 @@ func (p *PDPService) recordInlineCommp(ctx context.Context, h *inlineHash, diges
 	res, err := h.finish(digest, size)
 	if err == nil {
 		// The client may hang up once its last byte is sent.
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordCommpTimeout)
-		defer cancel()
+		ctx := context.WithoutCancel(ctx)
+		if d := p.cfg.Aggregation.CommP.InlineRecordTimeout; d > 0 {
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithTimeout(ctx, d)
+			defer cancel()
+		}
 		err = p.storeCommp(ctx, digest, res)
 	}
 	if err != nil {

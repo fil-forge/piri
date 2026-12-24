@@ -128,8 +128,12 @@ type CommpConfig struct {
 	// from the CPU quota, see commp.MaxTasks.
 	MaxTasks uint
 	// Inline calculates an upload's commP while it is received.
-	Inline   bool
-	JobQueue JobQueueConfig
+	Inline bool
+	// InlineRecordTimeout bounds the database step that records an inline
+	// commP. It is commp.InlineRecordTimeout, not a setting; zero, as in
+	// tests, means no bound.
+	InlineRecordTimeout time.Duration
+	JobQueue            JobQueueConfig
 }
 
 type AggregatorConfig struct {
@@ -189,7 +193,7 @@ func DefaultAggregateManagerConfig() AggregateManagerConfig {
 // DefaultAggregationConfig returns an AggregationConfig with sensible defaults.
 func DefaultAggregationConfig() AggregationConfig {
 	return AggregationConfig{
-		CommP: CommpConfig{Delay: commp.DefaultDelay, JobQueue: DefaultJobQueueConfig()},
+		CommP: CommpConfig{Delay: commp.DefaultDelay, InlineRecordTimeout: commp.InlineRecordTimeout, JobQueue: DefaultJobQueueConfig()},
 		Aggregator: AggregatorConfig{
 			MinAggregateSize: aggregator.DefaultMinAggregateSize,
 			JobQueue:         DefaultJobQueueConfig(),
