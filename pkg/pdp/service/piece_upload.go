@@ -172,7 +172,9 @@ func (p *PDPService) receiveUpload(ctx context.Context, pieceUpload types.PieceU
 		return merr.ErrorOrNil()
 	}
 
-	p.recordInlineCommp(ctx, inline, checkHash, uint64(checkSize))
+	if inline != nil {
+		p.recordInlineCommp(ctx, inline, checkHash, uint64(checkSize))
+	}
 	return nil
 }
 
@@ -305,7 +307,9 @@ func (p *PDPService) uploadUnhashedPiece(ctx context.Context, pieceUpload types.
 	if discarded {
 		return p.releaseDiscardedUpload(ctx, id, pending)
 	}
-	p.recordInlineCommp(ctx, inline, digest, size)
+	if inline != nil {
+		p.recordInlineCommp(ctx, inline, digest, size)
+	}
 	lg.Infow("received upload without a digest", "blob", digestutil.Format(digest), "duplicate", held)
 	return nil
 }

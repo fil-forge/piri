@@ -96,11 +96,8 @@ func (h *inlineHash) stop() {
 // recordInlineCommp saves the commP and proof cache layer calculated while
 // the blob was uploaded, so that neither the commP task nor the save-cache
 // task reads it back. The upload has completed by now, so a failure is logged
-// and the commP task calculates both. A nil h records nothing.
+// and the commP task calculates both.
 func (p *PDPService) recordInlineCommp(ctx context.Context, h *inlineHash, digest multihash.Multihash, size uint64) {
-	if h == nil {
-		return
-	}
 	res, err := h.finish(digest, size)
 	if err == nil {
 		// The client may hang up once its last byte is sent.
