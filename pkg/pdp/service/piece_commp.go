@@ -38,15 +38,13 @@ func (p *PDPService) CalculateCommP(ctx context.Context, blob multihash.Multihas
 			}
 			// The commP may have been recorded when the blob was uploaded, so
 			// nothing has read the blob since, and a piece must not be proven
-			// without its data. This asks the store for the object and reads
-			// none of it.
-			obj, err := p.pieceReader.Read(ctx, blob)
+			// without its data.
+			size, err := p.storedSize(ctx, blob)
 			if err != nil {
 				return types.CalculateCommPResponse{}, fmt.Errorf("finding the data of a blob whose commP is known: %w", err)
 			}
-			_ = obj.Data.Close()
-			if obj.Size != existingSize {
-				return types.CalculateCommPResponse{}, fmt.Errorf("the store holds %d bytes of a blob of %d", obj.Size, existingSize)
+			if size != existingSize {
+				return types.CalculateCommPResponse{}, fmt.Errorf("the store holds %d bytes of a blob of %d", size, existingSize)
 			}
 			return types.CalculateCommPResponse{
 				PieceCID:   pieceCID,
@@ -95,6 +93,18 @@ func (p *PDPService) CalculateCommP(ctx context.Context, blob multihash.Multihas
 	}
 
 	return v.(types.CalculateCommPResponse), nil
+}
+
+// storedSize returns how many bytes of the blob the store holds. On an S3 store
+// it costs a HEAD and no GET: opening an object only stats it, and the GET
+// waits for the first read, which never comes.
+func (p *PDPService) storedSize(ctx context.Context, blob multihash.Multihash) (int64, error) {
+	obj, err := p.pieceReader.Read(ctx, blob)
+	if err != nil {
+		return 0, err
+	}
+	_ = obj.Data.Close()
+	return obj.Size, nil
 }
 
 // doCommp returns the blob's piece CID and padded size, and how many bytes of
