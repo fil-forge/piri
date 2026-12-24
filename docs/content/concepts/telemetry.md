@@ -199,6 +199,8 @@ for an example alert.
 
 | Metric                                                    | Type      | Unit  | Description                                                  |
 |-----------------------------------------------------------|-----------|-------|--------------------------------------------------------------|
+| <nobr>`piri_pdp_settle_max_tasks`</nobr>                  | Gauge     | count | How many settle tasks the node runs at once ([`max_tasks`](../configuration/pdp/aggregation/settle.md#max_tasks)) |
+| <nobr>`piri_pdp_settle_running_tasks`</nobr>              | Gauge     | count | Settle tasks running now; at `piri_pdp_settle_max_tasks` every slot is busy |
 | <nobr>`piri_pdp_commp_held_blobs`</nobr>                  | Gauge     | count | Accepted blobs waiting out the CommP delay                   |
 | <nobr>`piri_pdp_commp_due_blobs`</nobr>                   | Gauge     | count | Accepted blobs past the delay that no CommP task has claimed yet |
 | <nobr>`piri_pdp_commp_due_blobs_oldest_seconds`</nobr>    | Gauge     | s     | How long the oldest unclaimed blob has been past the delay   |

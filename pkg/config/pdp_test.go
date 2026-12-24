@@ -236,6 +236,46 @@ func TestCommpConfig_MaxTasks(t *testing.T) {
 	})
 }
 
+// TestSettleConfig_MaxTasks pins that the value in the file reaches the app
+// config, that an absent or zero one means 64, and that init leaves the default
+// out of the file it writes.
+func TestSettleConfig_MaxTasks(t *testing.T) {
+	load := func(t *testing.T, file string) AggregationConfig {
+		t.Helper()
+		v := viper.New()
+		v.SetConfigType("toml")
+		require.NoError(t, v.ReadConfig(strings.NewReader(file)))
+		cfg := DefaultAggregationConfig()
+		require.NoError(t, v.Unmarshal(&cfg))
+		return cfg
+	}
+	for name, tc := range map[string]struct {
+		file string
+		want uint
+	}{
+		"configured": {file: "[settle]\nmax_tasks = 7", want: 7},
+		"zero":       {file: "[settle]\nmax_tasks = 0", want: 64},
+		"absent":     {file: "", want: 64},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got, err := load(t, tc.file).ToAppConfig()
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, got.Settle.MaxTasks)
+		})
+	}
+
+	t.Run("a negative value in the file is refused", func(t *testing.T) {
+		_, err := load(t, "[settle]\nmax_tasks = -1").ToAppConfig()
+		require.ErrorContains(t, err, "pdp.aggregation.settle.max_tasks")
+	})
+
+	t.Run("toml encoding omits the default", func(t *testing.T) {
+		var buf bytes.Buffer
+		require.NoError(t, toml.NewEncoder(&buf).Encode(DefaultAggregationConfig()))
+		assert.NotContains(t, buf.String(), "settle")
+	})
+}
+
 // TestAggregateManagerConfig_MaxTasks pins that a configured value reaches the
 // app config, and that a config file from before the key existed gets three.
 func TestAggregateManagerConfig_MaxTasks(t *testing.T) {

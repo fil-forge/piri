@@ -27,6 +27,11 @@ const (
 	PieceMaxPaddedSize Key = "pdp.piece.max_padded_size"
 )
 
+// PDP Aggregation - Settle
+const (
+	SettleMaxTasks Key = "pdp.aggregation.settle.max_tasks"
+)
+
 // PDP Aggregation - CommP
 const (
 	CommPJobQueueWorkers    Key = "pdp.aggregation.commp.job_queue.workers"
@@ -84,6 +89,8 @@ var defaultValues = map[Key]any{
 	PieceMaxPaddedSize: piecesize.DefaultMaxPaddedSize,
 
 	RemovalMaxBatchSize: app.DefaultRemovalMaxBatchSize,
+
+	SettleMaxTasks: app.DefaultSettleMaxTasks,
 
 	CommPJobQueueWorkers:    runtime.NumCPU(),
 	CommPJobQueueRetries:    50,

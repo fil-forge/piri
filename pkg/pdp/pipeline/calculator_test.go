@@ -70,7 +70,7 @@ func newTestPipeline(t *testing.T) testPipeline {
 	require.NoError(t, err)
 	commpTask.Adder(fakeAdder(t, db))
 	settler := &fakeSettler{}
-	settle := NewSettleTask(db, settler, commpTask)
+	settle := NewSettleTask(db, settler, commpTask, app.SettleConfig{MaxTasks: app.DefaultSettleMaxTasks})
 	settle.Adder(fakeAdder(t, db))
 	return testPipeline{db: db, entry: NewEntry(db, commpTask, settle), commp: commpTask, settle: settle, settler: settler, delay: delay}
 }

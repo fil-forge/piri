@@ -11,6 +11,10 @@ The aggregation pipeline processes accepted blobs through four stages before sub
 
 ## Subsections
 
+### [settle](settle.md)
+
+Moving blobs uploaded without a digest to their permanent keys, before CommP.
+
 ### [commp](commp.md)
 
 CommP calculation job queue configuration.
