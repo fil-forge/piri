@@ -93,8 +93,14 @@ type AllocationStore interface {
 	// the blob's bytes and then claims them, an accept or an allocate, takes
 	// it before checking for the bytes, and the removal sweep takes it before
 	// checking for claims and deleting the bytes, so the sweep never deletes
-	// bytes a claim is being made on. Outside a transaction it does nothing.
+	// bytes a claim is being made on. A reject or a release takes it too: two
+	// that drop a blob's last claims at once would otherwise each see the
+	// other's claim, and neither would queue the bytes for removal. Outside a
+	// transaction it does nothing.
 	LockBlob(ctx context.Context, digest multihash.Multihash) error
+	// TryLockBlob takes the lock LockBlob takes if nothing holds it, and
+	// reports whether it did. It never waits.
+	TryLockBlob(ctx context.Context, digest multihash.Multihash) (bool, error)
 	// LockPending holds the `/blob/allocate` task link until the transaction
 	// the context carries ends, whether or not it has made an allocation
 	// without a digest. A change that makes or releases such an allocation
@@ -353,6 +359,11 @@ func (s *Store) Lock(context.Context, multihash.Multihash, did.DID) error {
 // LockBlob does nothing: the datastore store keeps no transactions.
 func (s *Store) LockBlob(context.Context, multihash.Multihash) error {
 	return nil
+}
+
+// TryLockBlob does nothing: the datastore store keeps no transactions.
+func (s *Store) TryLockBlob(context.Context, multihash.Multihash) (bool, error) {
+	return true, nil
 }
 
 // LockPending does nothing: the datastore store keeps no transactions.

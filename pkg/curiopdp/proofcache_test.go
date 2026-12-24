@@ -8,6 +8,7 @@ import (
 	"math/rand"
 	"net/url"
 	"testing"
+	"testing/iotest"
 
 	"github.com/filecoin-project/curio/harmony/harmonydb"
 	"github.com/filecoin-project/curio/harmony/harmonytask"
@@ -18,17 +19,28 @@ import (
 	commcid "github.com/filecoin-project/go-fil-commcid"
 	commp "github.com/filecoin-project/go-fil-commp-hashhash"
 	"github.com/ipfs/go-cid"
+	"github.com/ipfs/go-datastore"
+	dssync "github.com/ipfs/go-datastore/sync"
 	"github.com/multiformats/go-multihash"
 	"github.com/stretchr/testify/require"
 
+	blobcmd "github.com/fil-forge/libforge/commands/blob"
+	libtestutil "github.com/fil-forge/libforge/testutil"
+
 	"github.com/fil-forge/piri/pkg/config/app"
+	"github.com/fil-forge/piri/pkg/database/harmonytx"
 	"github.com/fil-forge/piri/pkg/internal/testutil"
 	"github.com/fil-forge/piri/pkg/pdp/aggregation/aggregator"
 	commppolicy "github.com/fil-forge/piri/pkg/pdp/aggregation/commp"
+	"github.com/fil-forge/piri/pkg/pdp/piece"
 	"github.com/fil-forge/piri/pkg/pdp/piecesize"
 	"github.com/fil-forge/piri/pkg/pdp/pipeline"
 	"github.com/fil-forge/piri/pkg/pdp/service"
 	"github.com/fil-forge/piri/pkg/pdp/types"
+	"github.com/fil-forge/piri/pkg/store/acceptancestore"
+	"github.com/fil-forge/piri/pkg/store/allocationstore"
+	"github.com/fil-forge/piri/pkg/store/allocationstore/allocation"
+	"github.com/fil-forge/piri/pkg/store/blobstore"
 )
 
 // anyPiece is the v2 CID of a piece of rawSize bytes that tests can cache layers for without
@@ -381,4 +393,110 @@ func TestReclaimOrphanedSaveCaches_KeepsAPieceWhoseTaskIsStillQueued(t *testing.
 
 	taskID := int64(7)
 	require.Equal(t, []any{0, &taskID}, []any{n, saveCacheTaskID(t, db, pieceRefID)})
+}
+
+// A layer stored with an upload has no ref to go with while its piece is not
+// parked, so it goes with the blob's commP.
+func TestProofCacheStore_DropsTheLayerOfAnUnparkedPieceWithItsCommP(t *testing.T) {
+	for name, parked := range map[string]bool{"unparked": false, "parked": true} {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			db := testutil.NewHarmonyDB(t)
+			store := newProofCacheStore(db)
+			v2 := anyPiece(t, 1, 1<<20)
+			_, err := db.Exec(ctx, `
+				INSERT INTO pdp_piece_mh_to_commp (mhash, size, commp, commp_v1) VALUES ($1, 1048576, $2, 'any-v1')
+			`, []byte("any-blob"), v2.String())
+			require.NoError(t, err)
+			if parked {
+				parkPiece(t, db, v2, 1<<20)
+			}
+			require.NoError(t, store.AddPDPLayer(ctx, v2, layerOf(7, 0xa0)))
+
+			_, err = db.Exec(ctx, `DELETE FROM pdp_piece_mh_to_commp`)
+			require.NoError(t, err)
+
+			has, _, err := store.GetPDPLayerIndex(ctx, v2)
+			require.NoError(t, err)
+			require.Equal(t, parked, has)
+		})
+	}
+}
+
+func TestProofCacheStore_AddsALayerInTheCallersTransaction(t *testing.T) {
+	ctx := context.Background()
+	db := testutil.NewHarmonyDB(t)
+	store := newProofCacheStore(db)
+	v2 := anyPiece(t, 1, 1<<20)
+	failed := errors.New("rolled back")
+
+	require.ErrorIs(t, harmonytx.Run(ctx, db, func(ctx context.Context, _ *harmonydb.Tx) error {
+		require.NoError(t, store.AddPDPLayer(ctx, v2, layerOf(7, 0xa0)))
+		return failed
+	}), failed)
+
+	has, _, err := store.GetPDPLayerIndex(ctx, v2)
+	require.NoError(t, err)
+	require.False(t, has)
+}
+
+// bodilessBlobs finds every blob of the store and fails if one is read.
+type bodilessBlobs struct{ types.PieceReaderAPI }
+
+func (r bodilessBlobs) Read(ctx context.Context, blob multihash.Multihash, opts ...types.ReadPieceOption) (*types.PieceReader, error) {
+	obj, err := r.PieceReaderAPI.Read(ctx, blob, opts...)
+	if err != nil {
+		return nil, err
+	}
+	_ = obj.Data.Close()
+	obj.Data = io.NopCloser(iotest.ErrReader(errors.New("the blob was read again")))
+	return obj, nil
+}
+
+// From upload to a saved proof cache, nothing reads the blob back.
+func TestInlineCommP_TheTasksNeverReadTheBlob(t *testing.T) {
+	ctx := context.Background()
+	db := testutil.NewHarmonyDB(t)
+	_, err := db.Exec(ctx, `INSERT INTO pdp_services (pubkey, service_label) VALUES ($1, $2)`, []byte{1}, types.ServiceLabel)
+	require.NoError(t, err)
+	data := make([]byte, 40<<20+3)
+	rand.New(rand.NewSource(1)).Read(data)
+	blob, err := multihash.Sum(data, multihash.SHA2_256, -1)
+	require.NoError(t, err)
+
+	bs := blobstore.NewStagingStore(blobstore.NewDatastoreStore(dssync.MutexWrap(datastore.NewMapDatastore())), service.NewStagingIndex(db))
+	reader, err := piece.NewStoreReader(bs)
+	require.NoError(t, err)
+	allocs := allocationstore.NewPostgresStore(db)
+	var cfg app.PDPServiceConfig
+	cfg.Aggregation.CommP.Inline = true
+	svc, err := service.New(cfg, nil, url.URL{}, db, bs, acceptancestore.NewPostgresStore(db), allocs, nil, nil, bodilessBlobs{reader},
+		nil, nil, nil, nil, nil, nil, nil, nil, nil, piecesize.Policy{}, newProofCacheStore(db))
+	require.NoError(t, err)
+
+	alloc, err := svc.AllocatePiece(ctx, types.PieceAllocation{Piece: types.Piece{Name: "sha2-256", Hash: blob, Size: int64(len(data))}})
+	require.NoError(t, err)
+	require.NoError(t, allocs.Put(ctx, allocation.Allocation{
+		Allocation: libtestutil.RandomCID(t),
+		Space:      libtestutil.RandomDID(t),
+		Blob:       blobcmd.Blob{Digest: blob, Size: uint64(len(data))},
+		Cause:      libtestutil.RandomCID(t),
+	}))
+	require.NoError(t, svc.UploadPiece(ctx, types.PieceUpload{ID: alloc.UploadID, Data: bytes.NewReader(data)}))
+
+	const taskID = 1
+	_, err = db.Exec(ctx, `INSERT INTO pdp_blob_pipeline (digest, commp_task_id) VALUES ($1, $2)`, []byte(blob), taskID)
+	require.NoError(t, err)
+	agg := pipeline.NewAggregateTask(db, nil, aggregator.Policy{})
+	agg.Adder(func(func(harmonytask.TaskID, *harmonydb.Tx) (bool, error)) {}) // spawn nothing
+	commpTask, err := pipeline.NewCommPTask(db, svc, agg, commppolicy.Policy{}, app.CommpConfig{})
+	require.NoError(t, err)
+	_, err = commpTask.Do(ctx, taskID, func() bool { return true })
+	require.NoError(t, err)
+
+	_, err = db.Exec(ctx, `UPDATE pdp_piecerefs SET save_cache_task_id = $1`, taskID)
+	require.NoError(t, err)
+	done, err := pdpv0.NewTaskPDPSaveCache(db, unreadablePiece{}, newProofCacheStore(db)).Do(ctx, taskID, func() bool { return true })
+	require.NoError(t, err)
+	require.True(t, done)
 }

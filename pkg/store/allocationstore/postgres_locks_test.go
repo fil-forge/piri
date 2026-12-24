@@ -71,3 +71,26 @@ func TestReleasePending_TakesTheLinkLock(t *testing.T) {
 	_, err = s.GetPending(ctx, p.Allocation)
 	require.ErrorIs(t, err, store.ErrNotFound)
 }
+
+// TryLockBlob takes the lock LockBlob does, and gives up at once while
+// another transaction holds it.
+func TestTryLockBlob_DoesNotWait(t *testing.T) {
+	db := piritestutil.NewHarmonyDB(t)
+	s := NewPostgresStore(db)
+	digest := testutil.RandomMultihash(t)
+
+	require.NoError(t, harmonytx.Run(t.Context(), db, func(ctx context.Context, _ *harmonydb.Tx) error {
+		if err := s.LockBlob(ctx, digest); err != nil {
+			return err
+		}
+		// Outside ctx, so in a transaction of its own.
+		locked, err := s.TryLockBlob(t.Context(), digest)
+		require.NoError(t, err)
+		require.False(t, locked)
+		return nil
+	}))
+
+	locked, err := s.TryLockBlob(t.Context(), digest)
+	require.NoError(t, err)
+	require.True(t, locked, "free once the holder committed")
+}

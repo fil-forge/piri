@@ -59,8 +59,9 @@ func (p *PDPService) RemovePiece(ctx context.Context, blob multihash.Multihash) 
 //     locks) and no settle or commp task is working on it. A commp task that is still
 //     live is waited for: it records the mapping and parks the piece, which
 //     finalization then cleans up.
-//  3. Resolves the commp mapping. A blob with no mapping and no pipeline
-//     row was never aggregated and never will be — its bytes are released.
+//  3. Resolves the commp mapping. A blob with no mapping, or whose piece was
+//     never parked, was never aggregated; once it has no pipeline row it
+//     never will be, and its bytes are released.
 //     Staged-but-unconfirmed piece adds park the removal until the chain
 //     watcher settles them.
 //  4. A blob whose piece is live on-chain rides the root lifecycle: roots
@@ -151,6 +152,27 @@ func (p *PDPService) processPendingRemovals(ctx context.Context, chain removalCh
 			errs = errors.Join(errs, fmt.Errorf("resolving commp for %s: %w", blob.String(), err))
 			continue
 		}
+
+		// Every root names its pieces by their refs, so a piece with none is
+		// in no root. It is not looked for by v1 CommP below, which another
+		// blob that differs only in trailing zeros shares. Its pipeline row
+		// may still be held by a settle or commp task, which would park the
+		// piece after its bytes were gone.
+		var refCount int
+		if err := p.db.QueryRow(ctx, `
+			SELECT count(*) FROM pdp_piecerefs WHERE piece_cid = $1
+		`, commp).Scan(&refCount); err != nil {
+			errs = errors.Join(errs, fmt.Errorf("counting piece refs for %s: %w", blob.String(), err))
+			continue
+		}
+		if refCount == 0 {
+			if !pipelineActive {
+				if err := p.finalizeRemoval(ctx, blob, commp); err != nil {
+					errs = errors.Join(errs, err)
+				}
+			}
+			continue
+		}
 		// The pdpv0 tables queried below are keyed by the v1 CommP form.
 		commpV1, err := pieceCIDv1String(commp)
 		if err != nil {
@@ -209,14 +231,7 @@ func (p *PDPService) processPendingRemovals(ctx context.Context, chain removalCh
 			// Piece refs normally mean aggregation is in flight — but only
 			// if the pipeline row still exists; refs orphaned by a cancelled
 			// row are dead bookkeeping that finalization cleans up.
-			var refCount int
-			if err := p.db.QueryRow(ctx, `
-				SELECT count(*) FROM pdp_piecerefs WHERE piece_cid = $1
-			`, commp).Scan(&refCount); err != nil {
-				errs = errors.Join(errs, fmt.Errorf("counting piece refs for %s: %w", blob.String(), err))
-				continue
-			}
-			if refCount == 0 || !pipelineActive {
+			if !pipelineActive {
 				if err := p.finalizeRemoval(ctx, blob, commp); err != nil {
 					errs = errors.Join(errs, err)
 				}
@@ -415,7 +430,8 @@ func (p *PDPService) cancelPendingRemoval(ctx context.Context, blob multihash.Mu
 // A cancelled row is counted as hashed when its commp is recorded or the
 // blob has a commp mapping: the commp task records the mapping before it
 // parks the piece and stamps the row, so a task that gave up between the two
-// still ran the hash, as did an on-demand calculation.
+// still ran the hash, as did an on-demand calculation or an upload that
+// calculated its commP.
 func (p *PDPService) cancelPipelineEntry(ctx context.Context, blob multihash.Multihash) (active bool, err error) {
 	var cancelled []struct {
 		CreatedAt time.Time `db:"created_at"`
@@ -518,13 +534,15 @@ func (p *PDPService) confirmRemoval(ctx context.Context, blob multihash.Multihas
 
 // releaseConfirmedRemoval deletes the bytes and the bookkeeping rows of a
 // removal that confirmRemoval stamped, unless a claim or a release has come
-// since. The stamp is read after the claims: a release that dropped a claim
+// since, or the blob is in the pipeline: one accepted and released again
+// since the sweep looked has a new row, which the next pass cancels first.
+// The stamp is read after the claims: a release that dropped a claim
 // cleared the stamp in the same commit, so one the claim check did not see
 // was still uncommitted then, and the check saw the claim instead.
 func (p *PDPService) releaseConfirmedRemoval(ctx context.Context, blob multihash.Multihash, commp string) error {
-	var cancelled, unconfirmed bool
+	var cancelled, unconfirmed, inPipeline bool
 	err := harmonytx.Run(ctx, p.db, func(ctx context.Context, tx *harmonydb.Tx) error {
-		cancelled, unconfirmed = false, false
+		cancelled, unconfirmed, inPipeline = false, false, false
 		if err := p.allocationStore.LockBlob(ctx, blob); err != nil {
 			return err
 		}
@@ -541,9 +559,12 @@ func (p *PDPService) releaseConfirmedRemoval(ctx context.Context, blob multihash
 			SELECT EXISTS (
 				SELECT 1 FROM pdp_pending_piece_removals
 				WHERE digest = $1 AND confirmed_at IS NOT NULL
-			)
-		`, []byte(blob)).Scan(&stamped); err != nil {
+			), EXISTS (SELECT 1 FROM pdp_blob_pipeline WHERE digest = $1)
+		`, []byte(blob)).Scan(&stamped, &inPipeline); err != nil {
 			return fmt.Errorf("checking removal confirmation: %w", err)
+		}
+		if inPipeline {
+			return nil
 		}
 		if !stamped {
 			unconfirmed = true
@@ -616,6 +637,8 @@ func (p *PDPService) releaseConfirmedRemoval(ctx context.Context, blob multihash
 		return fmt.Errorf("finalizing removal of blob %s: %w", blob.String(), err)
 	}
 	switch {
+	case inPipeline:
+		log.Infow("blob entered the pipeline since its removal was classified; removing it on the next pass", "blob", blob.String())
 	case unconfirmed:
 		log.Infow("piece removal requested again since its confirmation; confirming on the next pass", "blob", blob.String())
 	case !cancelled:

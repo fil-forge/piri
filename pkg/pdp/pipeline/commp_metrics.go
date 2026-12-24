@@ -129,11 +129,14 @@ func registerCommPMetrics(lc fx.Lifecycle, task *CommPTask) {
 
 // The outcome attribute of piri_pdp_commp_task_duration_seconds.
 const (
-	// commpOutcomeOK labels a run that took the blob's commP from the
-	// calculator, recorded it and handed the row on to aggregation. The
-	// calculator hashes nothing for a blob already mapped to its commP or
-	// named by its piece CID, so a few of these runs take milliseconds.
+	// commpOutcomeOK labels a run that read and hashed the blob, recorded its
+	// commP and handed the row on to aggregation.
 	commpOutcomeOK = "ok"
+	// commpOutcomeReused labels a run that did the same with a commP that was
+	// already known, and hashed nothing: one calculated during the upload or
+	// by an earlier run, or the piece CID the blob is named by. It takes
+	// milliseconds, so it is kept apart from the runs that hash.
+	commpOutcomeReused = "reused"
 	// commpOutcomeSkipped labels a run that had nothing to compute: the
 	// removal sweep had cancelled the row, or an earlier attempt had already
 	// recorded the commP. It costs a query or two, so it is kept apart from

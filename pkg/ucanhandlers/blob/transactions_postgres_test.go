@@ -498,3 +498,49 @@ func TestAccept_WithoutDigestOfReallocatedTaskIsRefused(t *testing.T) {
 	_, err = p.accepts.Get(ctx, resolved.Digest, resolved.Space)
 	require.ErrorIs(t, err, store.ErrNotFound, "no acceptance is recorded")
 }
+
+// Two spaces drop the last two claims on a blob at once. Each reads the
+// blob's claims in its own transaction, and would see the other's, so without
+// the blob's lock neither asks for the bytes to be removed.
+func TestLastClaimsDroppedAtOnce_QueueTheRemoval(t *testing.T) {
+	for name, drop := range map[string]func(p postgresBlob, pieces *pdpfake.Pieces, ctx context.Context, alloc allocation.Allocation) error{
+		"release": func(p postgresBlob, pieces *pdpfake.Pieces, ctx context.Context, alloc allocation.Allocation) error {
+			return Release(ctx, ReleaseDeps{
+				Allocations: p.allocs, Acceptances: p.accepts, ClaimStore: p.claims,
+				Adverts: pdpfake.NewAdvertQueue(), Pieces: pieces, Tx: p.tx,
+			}, &ReleaseRequest{Space: alloc.Space, Digest: alloc.Blob.Digest})
+		},
+		"reject": func(p postgresBlob, pieces *pdpfake.Pieces, ctx context.Context, alloc allocation.Allocation) error {
+			return RejectAllocation(ctx, RejectDeps{
+				Allocations: p.allocs, Acceptances: p.accepts, Pieces: pieces,
+				Pending: p.allocs, Uploads: pieces, Tx: p.tx,
+			}, alloc.Allocation)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := newPostgresBlob(t)
+			pieces := pdpfake.NewPieces()
+			first := p.allocated(t)
+			second := first
+			second.Space, second.Allocation = testutil.RandomDID(t), testutil.RandomCID(t)
+			require.NoError(t, p.allocs.Put(t.Context(), second))
+
+			commit := p.rejectFirst(t, func(ctx context.Context) error { return drop(p, pieces, ctx, first) })
+			dropped := make(chan error, 1)
+			go func() { dropped <- drop(p, pieces, t.Context(), second) }()
+			// The second either waits for the blob's lock or, without it, ends.
+			require.Eventually(t, func() bool {
+				var blocked bool
+				err := p.db.QueryRow(t.Context(), `
+					SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+						WHERE datname = current_database() AND wait_event_type = 'Lock')
+				`).Scan(&blocked)
+				return err == nil && blocked || len(dropped) > 0
+			}, 10*time.Second, 20*time.Millisecond)
+			commit()
+			require.NoError(t, <-dropped)
+
+			require.Contains(t, pieces.Removed(), first.Blob.Digest)
+		})
+	}
+}

@@ -265,6 +265,19 @@ func (s *PostgresStore) LockBlob(ctx context.Context, digest multihash.Multihash
 	return nil
 }
 
+// TryLockBlob takes LockBlob's lock, without waiting for it.
+func (s *PostgresStore) TryLockBlob(ctx context.Context, digest multihash.Multihash) (locked bool, err error) {
+	err = harmonytx.Run(ctx, s.db, func(ctx context.Context, tx *harmonydb.Tx) error {
+		return tx.QueryRow(`
+			SELECT pg_try_advisory_xact_lock(hashtextextended('blob:' || encode($1, 'hex'), 0))`,
+			[]byte(digest)).Scan(&locked)
+	})
+	if err != nil {
+		return false, fmt.Errorf("locking blob: %w", err)
+	}
+	return locked, nil
+}
+
 // LockPending takes a transaction-level advisory lock on the allocate task
 // link, which holds whether or not a pending allocation exists for it, so an
 // allocate of the link serializes with a reject or a retry of it.

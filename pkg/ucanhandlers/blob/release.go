@@ -51,6 +51,7 @@ type ReleaseDeps struct {
 // AllocationRemover is the slice of allocationstore.AllocationStore the
 // Remove handler depends on.
 type AllocationRemover interface {
+	LockBlob(ctx context.Context, digest multihash.Multihash) error
 	Lock(ctx context.Context, digest multihash.Multihash, space did.DID) error
 	Delete(ctx context.Context, digest multihash.Multihash, space did.DID) error
 	ListSpaces(ctx context.Context, digest multihash.Multihash) ([]did.DID, error)
@@ -383,10 +384,15 @@ func Release(ctx context.Context, deps ReleaseDeps, req *ReleaseRequest) (err er
 
 	// The release commits as a unit: the location claim and its queued
 	// advertisement, the allocation, the acceptance and the request to
-	// release the bytes. The space's allocation of the blob is locked first,
-	// as an accept locks it, so a release and an accept of the blob in the
-	// space run one after the other.
+	// release the bytes. The blob is locked first, so that of two spaces
+	// releasing it at once the second sees that no claim is left. Then the
+	// space's allocation of it is locked, as an accept locks it, so a release
+	// and an accept of the blob in the space run one after the other.
 	return deps.Tx.Run(ctx, func(ctx context.Context) error {
+		if err := deps.Allocations.LockBlob(ctx, req.Digest); err != nil {
+			log.Errorw("locking blob", "error", err)
+			return fmt.Errorf("locking blob: %w", err)
+		}
 		if err := deps.Allocations.Lock(ctx, req.Digest, req.Space); err != nil {
 			log.Errorw("locking allocation", "error", err)
 			return fmt.Errorf("locking allocation: %w", err)

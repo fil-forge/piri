@@ -127,6 +127,8 @@ type CommpConfig struct {
 	// MaxTasks caps how many commP calculations run at once. Zero sizes it
 	// from the CPU quota, see commp.MaxTasks.
 	MaxTasks uint
+	// Inline calculates an upload's commP while it is received.
+	Inline   bool
 	JobQueue JobQueueConfig
 }
 

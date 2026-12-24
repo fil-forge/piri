@@ -207,7 +207,7 @@ for an example alert.
 | <nobr>`piri_pdp_commp_max_tasks`</nobr>                   | Gauge     | count | How many CommP tasks the node runs at once ([`max_tasks`](../configuration/pdp/aggregation/commp.md#max_tasks)) |
 | <nobr>`piri_pdp_commp_running_tasks`</nobr>               | Gauge     | count | CommP tasks running now; at `piri_pdp_commp_max_tasks` every slot is busy |
 | <nobr>`piri_pdp_commp_task_duration_seconds`</nobr>       | Histogram | s     | How long a CommP task run took, by `outcome`; buckets at 10ms, 50ms, 100ms, 250ms, 500ms, 1s, 2.5s, 5s, 10s, 30s, 1m and 5m |
-| <nobr>`piri_pdp_commp_hashed_bytes`</nobr>                | Counter   | bytes | Bytes read by the CommP hasher, from CommP tasks and `pdp/info`. A blob whose CommP is already known, or whose digest is its CommP, adds nothing |
+| <nobr>`piri_pdp_commp_hashed_bytes`</nobr>                | Counter   | bytes | Bytes given to the CommP hasher, by `source`. A blob whose CommP is already known, or whose digest is its CommP, adds nothing |
 | <nobr>`piri_pdp_pipeline_cancelled`</nobr>                | Counter   | count | Pipeline rows the removal sweep cancelled before aggregation |
 | <nobr>`piri_pdp_pipeline_cancelled_age_seconds`</nobr>    | Histogram | s     | Age of a cancelled row since the blob's acceptance; buckets at 1m, 5m, 15m, 30m, 1h, 2h, 6h, 1d and 7d |
 | <nobr>`piri_pdp_pending_removal_retained_bytes`</nobr>    | Gauge     | bytes | Padded bytes of blobs pending removal still stored and proven because their aggregate root holds a live sub-piece, as of the last removal sweep; each sub-piece counted once. It holds its last value between sweeps; across processes sharing one database, aggregate with `max`, not `sum` |
@@ -219,8 +219,9 @@ for an example alert.
 
 | Label | Description |
 |-------|-------------|
-| `stage` | `before_commp` when the blob's CommP was never computed (the delay saved it), `after_commp` when it was computed but not yet aggregated (`piri_pdp_pipeline_cancelled*`) |
-| `outcome` | `ok` when the task recorded the blob's CommP and handed the row on (it includes the few runs that took a CommP already mapped, or a piece CID's, without hashing), `skipped` when there was nothing to compute (the row was cancelled, or an earlier attempt recorded the CommP), `error` when the run failed and will be retried (`piri_pdp_commp_task_duration_seconds`) |
+| `stage` | `before_commp` when the blob's CommP was never computed (the delay saved it), `after_commp` when it was computed but not yet aggregated, which with [`inline`](../configuration/pdp/aggregation/commp.md#inline) on is nearly every blob (`piri_pdp_pipeline_cancelled*`) |
+| `source` | `store` for bytes read back from the blob store, by CommP tasks and `pdp/info`; `upload` for bytes hashed while they were uploaded, those of uploads that then failed included (`piri_pdp_commp_hashed_bytes`) |
+| `outcome` | `ok` when the task read and hashed the blob, recorded its CommP and handed the row on, `reused` when it did so with a CommP already known (from the upload, an earlier run or a piece CID) and hashed nothing, `skipped` when there was nothing to compute (the row was cancelled, or an earlier attempt recorded the CommP), `error` when the run failed and will be retried (`piri_pdp_commp_task_duration_seconds`) |
 
 ### IPNI Publishing Metrics
 
@@ -242,7 +243,9 @@ to the blob store. With the S3 blob store, each upload in progress holds the
 client's part buffers, up to 64 MiB at the default
 [upload parts](../configuration/repo/index.md#s3upload_part_concurrency) (4 of
 16 MiB), so the count times
-64 MiB accounts for most of a busy node's heap. The count is the upload rate
+64 MiB accounts for most of a busy node's heap. With
+[`inline`](../configuration/pdp/aggregation/commp.md#inline) CommP on, hashing
+can add about 25 MB to each. The count is the upload rate
 times how long each upload takes: a count that grows while the rate stays flat
 means uploads are slowing down. The HTTP server metrics below have no count of
 requests in progress.

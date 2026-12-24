@@ -29,7 +29,8 @@ const (
 	// computed: the blob cost the pipeline nothing.
 	stageBeforeCommP = "before_commp"
 	// stageAfterCommP labels a cancellation of a row whose commP was
-	// computed and whose piece was parked, but which was not yet aggregated.
+	// computed, by the commP task or with the upload, but which was not yet
+	// aggregated.
 	stageAfterCommP = "after_commp"
 )
 
@@ -116,11 +117,21 @@ func (m *pipelineCancelMetrics) record(ctx context.Context, age time.Duration, h
 	m.age.Record(ctx, age.Seconds(), attrs)
 }
 
-// commPHashMetrics counts the bytes the commP hasher reads. Only a blob whose
-// commP has to be computed is read: a blob already mapped to its commP, or a
-// piece CID whose digest is the commP, costs no hashing and adds nothing.
-// Hashing is the CPU cost behind commP, so this counter is what to compare
-// with the node's CPU use.
+// The source attribute of piri_pdp_commp_hashed_bytes: where the hashed bytes
+// came from.
+const (
+	// commpSourceUpload labels bytes hashed as they were uploaded, those of
+	// uploads that then failed included.
+	commpSourceUpload = "upload"
+	// commpSourceStore labels bytes read back from the blob store.
+	commpSourceStore = "store"
+)
+
+// commPHashMetrics counts the bytes the commP hasher is given, by source.
+// Only a blob whose commP has to be computed is read back: a blob already
+// mapped to its commP, or a piece CID whose digest is the commP, costs no
+// hashing and adds nothing. Hashing is the CPU cost behind commP, so this
+// counter is what to compare with the node's CPU use.
 type commPHashMetrics struct {
 	hashed metric.Int64Counter
 }
@@ -128,7 +139,7 @@ type commPHashMetrics struct {
 func newCommPHashMetrics(meter metric.Meter) (*commPHashMetrics, error) {
 	hashed, err := meter.Int64Counter(
 		"piri_pdp_commp_hashed_bytes",
-		metric.WithDescription("Bytes read by the commP hasher"),
+		metric.WithDescription("Bytes hashed for commP, by whether they were hashed during the upload or read back from the store"),
 		metric.WithUnit("By"),
 	)
 	if err != nil {
@@ -137,10 +148,10 @@ func newCommPHashMetrics(meter metric.Meter) (*commPHashMetrics, error) {
 	return &commPHashMetrics{hashed: hashed}, nil
 }
 
-// record counts n hashed bytes. A nil receiver records nothing.
-func (m *commPHashMetrics) record(ctx context.Context, n int64) {
+// record counts n bytes hashed from source. A nil receiver records nothing.
+func (m *commPHashMetrics) record(ctx context.Context, source string, n int64) {
 	if m == nil || n == 0 {
 		return
 	}
-	m.hashed.Add(context.WithoutCancel(ctx), n)
+	m.hashed.Add(context.WithoutCancel(ctx), n, metric.WithAttributes(attribute.String("source", source)))
 }

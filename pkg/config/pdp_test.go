@@ -295,3 +295,20 @@ func TestResolvePaymentToken(t *testing.T) {
 		require.ErrorContains(t, err, "name different tokens")
 	})
 }
+
+// TestCommpConfig_Inline pins that the setting is off unless configured, and
+// that an absent one stays absent when init writes the file.
+func TestCommpConfig_Inline(t *testing.T) {
+	cfg := DefaultAggregationConfig()
+	got, err := cfg.ToAppConfig()
+	require.NoError(t, err)
+	assert.False(t, got.CommP.Inline)
+	var buf bytes.Buffer
+	require.NoError(t, toml.NewEncoder(&buf).Encode(cfg.CommP))
+	assert.NotContains(t, buf.String(), "inline")
+
+	cfg.CommP.Inline = true
+	got, err = cfg.ToAppConfig()
+	require.NoError(t, err)
+	assert.True(t, got.CommP.Inline)
+}

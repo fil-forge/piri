@@ -83,7 +83,7 @@ Piri emits OpenTelemetry metrics and traces for detailed observability.
 | `piri_pdp_commp_claimed_blobs_oldest_seconds` | How long the oldest blob with a running or waiting CommP task has been past the delay (drains after an upload burst) |
 | `piri_pdp_commp_running_tasks` | CommP tasks running now; at `piri_pdp_commp_max_tasks`, every CommP slot is busy |
 | `piri_pdp_commp_task_duration_seconds` | How long a CommP task takes, by outcome |
-| `piri_pdp_commp_hashed_bytes` | Bytes the CommP hasher read, the CPU cost behind CommP |
+| `piri_pdp_commp_hashed_bytes` | Bytes the CommP hasher was given, the CPU cost behind CommP, by whether they came from an upload or were read back from the store |
 | `piri_pdp_piece_uploads_in_progress` | Piece uploads being received and stored now; with the S3 blob store each holds up to 64 MiB of buffers by default |
 | `piri_pdp_pipeline_cancelled` | Blobs removed before aggregation, by whether their CommP had been computed |
 | `piri_pdp_aggregated_blobs` | Blobs aggregated but not yet added on chain |
@@ -141,7 +141,8 @@ go_memory_used_bytes{job="forge/piri", go_memory_detailed_type="heap/objects"}
 # CommP slots in use: 1 means every CommP task slot is busy and due blobs wait.
 piri_pdp_commp_running_tasks{job="forge/piri"} / piri_pdp_commp_max_tasks{job="forge/piri"}
 
-# Bytes hashed per second, to compare with the upload rate.
+# Bytes hashed per second, to compare with the upload rate. The source label
+# says whether they were hashed during uploads or read back from the store.
 rate(piri_pdp_commp_hashed_bytes_total{job="forge/piri"}[5m])
 
 # Average time of a CommP task that hashed a blob.
@@ -149,12 +150,12 @@ rate(piri_pdp_commp_task_duration_seconds_sum{job="forge/piri", outcome="ok"}[5m
   / rate(piri_pdp_commp_task_duration_seconds_count{job="forge/piri", outcome="ok"}[5m])
 
 # Hash rate of one busy CommP task, in bytes per second.
-rate(piri_pdp_commp_hashed_bytes_total{job="forge/piri"}[5m])
-  / rate(piri_pdp_commp_task_duration_seconds_sum{job="forge/piri", outcome="ok"}[5m])
+sum by (job, instance) (rate(piri_pdp_commp_hashed_bytes_total{job="forge/piri", source="store"}[5m]))
+  / sum by (job, instance) (rate(piri_pdp_commp_task_duration_seconds_sum{job="forge/piri", outcome="ok"}[5m]))
 ```
 
 The last query divides by the time of CommP tasks only, while
-`piri_pdp_commp_hashed_bytes` also counts the hashing `pdp/info` does for a
+`source="store"` also counts the hashing `pdp/info` does for a
 client, so it reads high while `pdp/info` hashes.
 
 ### Memory Use
@@ -162,7 +163,9 @@ client, so it reads high while `pdp/info` hashes.
 Most of a busy node's heap is the write buffers of the piece uploads in
 progress: with the S3 blob store, up to 64 MiB per upload (4 parts of 16 MiB)
 unless [`repo.s3`](../configuration/repo/index.md#s3upload_part_concurrency)
-sets other part counts or sizes.
+sets other part counts or sizes. Calculating CommP
+[`inline`](../configuration/pdp/aggregation/commp.md#inline) can add about
+25 MB per upload when hashing falls behind.
 The number in progress is the upload rate times how long each takes, so it
 grows when uploads slow down, before the memory does.
 
@@ -477,7 +480,7 @@ full, raise `max_tasks` and restart.
 | `piri_pdp_commp_claimed_blobs` | count | | Blobs whose CommP task is running or waiting for a slot |
 | `piri_pdp_commp_claimed_blobs_oldest_seconds` | seconds | | How long the oldest of those has been past the delay |
 | `piri_pdp_commp_max_tasks` | count | | CommP tasks the node runs at once |
-| `piri_pdp_pipeline_cancelled` | count | `stage` | Blobs released before aggregation. `before_commp` ones cost no CommP and no on-chain root; `after_commp` ones had their CommP computed and piece parked, and finalization cleans that up |
+| `piri_pdp_pipeline_cancelled` | count | `stage` | Blobs released before aggregation. `before_commp` ones cost no CommP and no on-chain root; `after_commp` ones had their CommP computed, by a CommP task or, with `inline` on, during the upload, and finalization cleans that up |
 | `piri_pdp_pipeline_cancelled_age_seconds` | seconds | `stage` | Age of each cancelled blob since acceptance. The share of `before_commp` cancellations under the delay is what the delay is saving; the histogram's shape says whether a shorter or longer delay would save more |
 | `piri_pdp_aggregated_blobs` | count | | Blobs folded into an aggregate whose root has not been added on chain |
 | `piri_pdp_aggregated_blobs_oldest_seconds` | seconds | | How long ago the oldest of those was folded; 0 when there are none |

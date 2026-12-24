@@ -46,8 +46,8 @@ func TestCommPHashMetrics_ExportsTheHashedBytesUnderTheDocumentedName(t *testing
 	m, err := newCommPHashMetrics(provider.Meter("test"))
 	require.NoError(t, err)
 
-	m.record(t.Context(), 3)
-	m.record(t.Context(), 5)
+	m.record(t.Context(), commpSourceStore, 3)
+	m.record(t.Context(), commpSourceStore, 5)
 
 	var rm metricdata.ResourceMetrics
 	require.NoError(t, reader.Collect(t.Context(), &rm))
@@ -60,4 +60,24 @@ func TestCommPHashMetrics_ExportsTheHashedBytesUnderTheDocumentedName(t *testing
 		}
 	}
 	require.Equal(t, map[string]int64{"piri_pdp_commp_hashed_bytes": 8}, got)
+}
+
+func TestCommPHashMetrics_TellsUploadedBytesFromBytesReadBack(t *testing.T) {
+	reader := sdkmetric.NewManualReader()
+	provider := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
+	t.Cleanup(func() { _ = provider.Shutdown(context.Background()) })
+	m, err := newCommPHashMetrics(provider.Meter("test"))
+	require.NoError(t, err)
+
+	m.record(t.Context(), commpSourceStore, 3)
+	m.record(t.Context(), commpSourceUpload, 5)
+
+	var rm metricdata.ResourceMetrics
+	require.NoError(t, reader.Collect(t.Context(), &rm))
+	got := map[string]int64{}
+	for _, dp := range rm.ScopeMetrics[0].Metrics[0].Data.(metricdata.Sum[int64]).DataPoints {
+		source, _ := dp.Attributes.Value("source")
+		got[source.AsString()] = dp.Value
+	}
+	require.Equal(t, map[string]int64{"store": 3, "upload": 5}, got)
 }

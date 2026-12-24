@@ -99,11 +99,17 @@ func Reject(ctx context.Context, deps RejectDeps, req *RejectRequest) (err error
 		attribute.Stringer("blob.digest", req.Digest),
 	)
 
-	// The reject commits as a unit. The space's allocation of the blob is
-	// locked before its acceptance is read, as an accept locks it before
-	// writing the acceptance, so the guard below sees an accept that came
-	// first and an accept that comes later finds the allocation gone.
+	// The reject commits as a unit. The blob is locked first, as a release
+	// locks it, so that of two spaces dropping it at once the second sees
+	// that no claim is left. The space's allocation of the blob is locked
+	// before its acceptance is read, as an accept locks it before writing the
+	// acceptance, so the guard below sees an accept that came first and an
+	// accept that comes later finds the allocation gone.
 	return deps.Tx.Run(ctx, func(ctx context.Context) error {
+		if err := deps.Allocations.LockBlob(ctx, req.Digest); err != nil {
+			log.Errorw("locking blob", "error", err)
+			return fmt.Errorf("locking blob: %w", err)
+		}
 		if err := deps.Allocations.Lock(ctx, req.Digest, req.Space); err != nil {
 			log.Errorw("locking allocation", "error", err)
 			return fmt.Errorf("locking allocation: %w", err)
@@ -165,8 +171,9 @@ func RejectAllocation(ctx context.Context, deps RejectDeps, link cid.Cid) (err e
 
 	// The reject commits as a unit, and the bytes of a discarded upload are
 	// dropped once it has. An allocation made without a digest is locked
-	// first, then the space's claim on a received blob, then its acceptance
-	// is read, the order allocationstore.AllocationStore.Lock describes.
+	// first, then a received blob, then the space's claim on it, then its
+	// acceptance is read, the order allocationstore.AllocationStore.Lock
+	// describes.
 	return deps.Tx.Run(ctx, func(ctx context.Context) error {
 		log := log
 		if err := deps.Pending.LockPending(ctx, link); err != nil {
@@ -188,6 +195,10 @@ func RejectAllocation(ctx context.Context, deps RejectDeps, link cid.Cid) (err e
 			// of the same content holds the claim, and this reject drops nothing.
 			// An acceptance that does not say which allocation it accepted
 			// refuses, as any acceptance once did.
+			if err := deps.Allocations.LockBlob(ctx, alloc.Blob.Digest); err != nil {
+				log.Errorw("locking blob", "error", err)
+				return fmt.Errorf("locking blob: %w", err)
+			}
 			if err := deps.Allocations.Lock(ctx, alloc.Blob.Digest, alloc.Space); err != nil {
 				log.Errorw("locking allocation", "error", err)
 				return fmt.Errorf("locking allocation: %w", err)
@@ -215,6 +226,10 @@ func RejectAllocation(ctx context.Context, deps RejectDeps, link cid.Cid) (err e
 		}
 		log.Infof("%s space: %s", blob.Reject.Command, p.Space)
 		if len(p.Digest) > 0 {
+			if err := deps.Allocations.LockBlob(ctx, p.Digest); err != nil {
+				log.Errorw("locking blob", "error", err)
+				return fmt.Errorf("locking blob: %w", err)
+			}
 			if err := deps.Allocations.Lock(ctx, p.Digest, p.Space); err != nil {
 				log.Errorw("locking allocation", "error", err)
 				return fmt.Errorf("locking allocation: %w", err)
@@ -243,6 +258,12 @@ func RejectAllocation(ctx context.Context, deps RejectDeps, link cid.Cid) (err e
 		}
 		if digest == nil {
 			return nil
+		}
+		if len(p.Digest) == 0 {
+			// The data was received since the record was read, so the blob is
+			// not locked and its claims cannot be counted here. The removal
+			// machinery counts them.
+			return deps.Pieces.RemovePiece(ctx, digest)
 		}
 		return removeIfUnclaimed(ctx, deps, digest)
 	})

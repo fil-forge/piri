@@ -36,6 +36,18 @@ func (p *PDPService) CalculateCommP(ctx context.Context, blob multihash.Multihas
 			if err != nil {
 				return types.CalculateCommPResponse{}, err
 			}
+			// The commP may have been recorded when the blob was uploaded, so
+			// nothing has read the blob since, and a piece must not be proven
+			// without its data. This asks the store for the object and reads
+			// none of it.
+			obj, err := p.pieceReader.Read(ctx, blob)
+			if err != nil {
+				return types.CalculateCommPResponse{}, fmt.Errorf("finding the data of a blob whose commP is known: %w", err)
+			}
+			_ = obj.Data.Close()
+			if obj.Size != existingSize {
+				return types.CalculateCommPResponse{}, fmt.Errorf("the store holds %d bytes of a blob of %d", obj.Size, existingSize)
+			}
 			return types.CalculateCommPResponse{
 				PieceCID:   pieceCID,
 				RawSize:    existingSize,
@@ -52,7 +64,7 @@ func (p *PDPService) CalculateCommP(ctx context.Context, blob multihash.Multihas
 		defer readObj.Data.Close()
 
 		pieceCID, paddedSize, hashed, cacheLayer, err := doCommp(blob, readObj.Data, uint64(readObj.Size))
-		p.commPHashed.record(ctx, hashed)
+		p.commPHashed.record(ctx, commpSourceStore, hashed)
 		if err != nil {
 			return types.CalculateCommPResponse{}, err
 		}
@@ -74,6 +86,7 @@ func (p *PDPService) CalculateCommP(ctx context.Context, blob multihash.Multihas
 			RawSize:    readObj.Size,
 			PaddedSize: int64(paddedSize),
 			CacheLayer: cacheLayer,
+			Hashed:     hashed > 0,
 		}, nil
 	})
 
@@ -137,31 +150,39 @@ func doCommp(blob multihash.Multihash, data io.Reader, size uint64) (cid.Cid, ui
 			return cid.Undef, 0, written, nil, fmt.Errorf("failed to compute commp digest: expected %d bytes, got %d", size, written)
 		}
 
-		commpDigest, commpPaddedSize, snapshot, err := cp.DigestWithSnapshot()
-		if err != nil {
-			return cid.Undef, 0, written, nil, fmt.Errorf("failed to compute commp digest: %w", err)
-		}
-
-		pieceCID, err := commcid.DataCommitmentToPieceCidv2(commpDigest, size)
-		if err != nil {
-			return cid.Undef, 0, written, nil, fmt.Errorf("failed to convert commp digeat to piece cid v2: %w", err)
-		}
-
-		treeHeight, _, err := commcid.PayloadSizeToV1TreeHeightAndPadding(size)
-		if err != nil {
-			return cid.Undef, 0, written, nil, err
-		}
-
-		expectedPaddedSize := uint64(32) << treeHeight
-		if commpPaddedSize != expectedPaddedSize {
-			return cid.Undef, 0, written, nil, fmt.Errorf("unexpected padded size from commp calculation: got %d, expected %d (raw size: %d)", commpPaddedSize, expectedPaddedSize, size)
-		}
-
-		var cacheLayer [][32]byte
-		if snapshot != nil {
-			cacheLayer = snapshot.Nodes
-		}
-		return pieceCID, commpPaddedSize, written, cacheLayer, nil
+		pieceCID, paddedSize, cacheLayer, err := finishCommp(cp, size)
+		return pieceCID, paddedSize, written, cacheLayer, err
 	}
 
+}
+
+// finishCommp returns the piece CID, padded size and proof cache layer of the
+// size bytes written to cp. The layer is nil when the piece is too small to
+// have one.
+func finishCommp(cp *commp.Calc, size uint64) (cid.Cid, uint64, [][32]byte, error) {
+	commpDigest, commpPaddedSize, snapshot, err := cp.DigestWithSnapshot()
+	if err != nil {
+		return cid.Undef, 0, nil, fmt.Errorf("failed to compute commp digest: %w", err)
+	}
+
+	pieceCID, err := commcid.DataCommitmentToPieceCidv2(commpDigest, size)
+	if err != nil {
+		return cid.Undef, 0, nil, fmt.Errorf("failed to convert commp digest to piece cid v2: %w", err)
+	}
+
+	treeHeight, _, err := commcid.PayloadSizeToV1TreeHeightAndPadding(size)
+	if err != nil {
+		return cid.Undef, 0, nil, err
+	}
+
+	expectedPaddedSize := uint64(32) << treeHeight
+	if commpPaddedSize != expectedPaddedSize {
+		return cid.Undef, 0, nil, fmt.Errorf("unexpected padded size from commp calculation: got %d, expected %d (raw size: %d)", commpPaddedSize, expectedPaddedSize, size)
+	}
+
+	var cacheLayer [][32]byte
+	if snapshot != nil {
+		cacheLayer = snapshot.Nodes
+	}
+	return pieceCID, commpPaddedSize, cacheLayer, nil
 }

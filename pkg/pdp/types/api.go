@@ -211,6 +211,9 @@ type CalculateCommPResponse struct {
 	// the commP was already known or the piece is too small to have one.
 	// Concurrent callers share it, so it must not be modified.
 	CacheLayer [][32]byte
+	// Hashed is false when the commP was already known, or is the blob's own
+	// digest, and no data was hashed.
+	Hashed bool
 }
 
 const (
