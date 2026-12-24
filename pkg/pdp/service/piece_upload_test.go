@@ -546,3 +546,70 @@ func TestUploadUnhashed_DiscardedWhileWriting(t *testing.T) {
 	require.False(t, w.uploadData(t, p.UploadID), "the data written after the discard is dropped")
 	require.False(t, w.uploadRowExists(t, p.UploadID))
 }
+
+// cancelAtEOF cancels a request's context once its body has been read, as a
+// client that hangs up after sending the last byte does.
+type cancelAtEOF struct {
+	r      io.Reader
+	cancel context.CancelFunc
+}
+
+func (c *cancelAtEOF) Read(b []byte) (int, error) {
+	n, err := c.r.Read(b)
+	if err == io.EOF {
+		c.cancel()
+	}
+	return n, err
+}
+
+// TestUploadPiece_FailedTransaction: an upload whose digest is known stores
+// its bytes, then fails to complete because its request is gone. Its bytes
+// are the only copy of the blob, so they go only when nothing else claims
+// them.
+func TestUploadPiece_FailedTransaction(t *testing.T) {
+	for name, claimed := range map[string]bool{
+		"keeps the bytes another space accepted": true,
+		"releases bytes nothing claims":          false,
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := setupUploadTest(t)
+			data := testutil.RandomBytes(t, 256)
+			digest := mustMultihash(t, string(data))
+			// Allocated before either upload arrives, so both upload the bytes.
+			allocate := func() uuid.UUID {
+				alloc, err := w.svc.AllocatePiece(t.Context(), types.PieceAllocation{
+					Piece: types.Piece{Name: "sha2-256", Hash: digest, Size: int64(len(data))},
+				})
+				require.NoError(t, err)
+				require.True(t, alloc.Allocated)
+				return alloc.UploadID
+			}
+			failing, other := allocate(), allocate()
+			if claimed {
+				require.NoError(t, w.svc.UploadPiece(t.Context(), types.PieceUpload{ID: other, Data: bytes.NewReader(data)}))
+				require.NoError(t, w.accepts.Put(t.Context(), acceptance.Acceptance{
+					Space:     testutil.RandomDID(t),
+					Blob:      acceptance.Blob{Digest: digest, Size: uint64(len(data))},
+					PDPAccept: promise.AwaitOK{Task: testutil.RandomCID(t)},
+					Cause:     testutil.RandomCID(t),
+					Site:      testutil.RandomCID(t),
+				}))
+			}
+
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			require.Error(t, w.svc.UploadPiece(ctx, types.PieceUpload{
+				ID:   failing,
+				Data: &cancelAtEOF{r: bytes.NewReader(data), cancel: cancel},
+			}))
+			require.True(t, w.uploadRowExists(t, failing.String()), "the upload can be retried")
+
+			require.NoError(t, w.svc.processPendingRemovals(t.Context(), noopChain))
+			if claimed {
+				require.Equal(t, data, w.stored(t, digest))
+			} else {
+				require.False(t, w.atDigestKey(t, digest))
+			}
+		})
+	}
+}
