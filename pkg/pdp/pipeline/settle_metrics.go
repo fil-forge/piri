@@ -15,7 +15,8 @@ import (
 // how many have a settle task that gave up. A staged blob is never aggregated,
 // so a backlog whose age keeps growing, or any blob whose task gave up, is how
 // a failing settle shows up; the blob stays readable through the staging
-// store meanwhile.
+// store meanwhile. The running tasks and their limit say whether every settle
+// slot is busy.
 func StartSettleMetrics(ctx context.Context, meter metric.Meter, task *SettleTask) error {
 	pending, err := meter.Int64ObservableGauge(
 		"pdp_unsettled_blobs",
@@ -41,9 +42,27 @@ func StartSettleMetrics(ctx context.Context, meter metric.Meter, task *SettleTas
 	if err != nil {
 		return fmt.Errorf("create abandoned unsettled blobs gauge: %w", err)
 	}
+	maxTasks, err := meter.Int64ObservableGauge(
+		"piri_pdp_settle_max_tasks",
+		metric.WithDescription("How many settle tasks the node runs at once"),
+		metric.WithUnit("{task}"),
+	)
+	if err != nil {
+		return fmt.Errorf("create settle max tasks gauge: %w", err)
+	}
+	running, err := meter.Int64ObservableGauge(
+		"piri_pdp_settle_running_tasks",
+		metric.WithDescription("Settle tasks running on this node now"),
+		metric.WithUnit("{task}"),
+	)
+	if err != nil {
+		return fmt.Errorf("create settle running tasks gauge: %w", err)
+	}
 
 	reg, err := meter.RegisterCallback(
 		func(ctx context.Context, o metric.Observer) error {
+			o.ObserveInt64(maxTasks, int64(task.maxTasks))
+			o.ObserveInt64(running, task.running.Load())
 			b, err := task.backlog(ctx)
 			if err != nil {
 				log.Warnw("measuring settle backlog", "error", err)
@@ -57,6 +76,8 @@ func StartSettleMetrics(ctx context.Context, meter metric.Meter, task *SettleTas
 		pending,
 		oldest,
 		abandoned,
+		maxTasks,
+		running,
 	)
 	if err != nil {
 		return fmt.Errorf("register settle metrics callback: %w", err)

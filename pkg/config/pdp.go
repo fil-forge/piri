@@ -326,9 +326,30 @@ func (c SigningServiceConfig) ToAppConfig() (app.SigningServiceConfig, error) {
 
 // AggregationConfig configures the PDP aggregation system.
 type AggregationConfig struct {
+	Settle     SettleConfig           `mapstructure:"settle" toml:"settle,omitempty"`
 	CommP      CommpConfig            `mapstructure:"commp" toml:"commp,omitempty"`
 	Aggregator AggregatorConfig       `mapstructure:"aggregator" toml:"aggregator,omitempty"`
 	Manager    AggregateManagerConfig `mapstructure:"manager" toml:"manager,omitempty"`
+}
+
+type SettleConfig struct {
+	// MaxTasks is how many staged blobs the node moves to the key of their
+	// digest at once, one per PDPSettle task. Zero (the key absent) means the
+	// default.
+	MaxTasks uint `mapstructure:"max_tasks" toml:"max_tasks,omitzero"`
+}
+
+func (s SettleConfig) ToAppConfig() (app.SettleConfig, error) {
+	maxTasks := s.MaxTasks
+	if maxTasks == 0 {
+		maxTasks = app.DefaultSettleMaxTasks
+	}
+	// A negative number in the file arrives as a huge uint, see
+	// AggregateManagerConfig.ToAppConfig.
+	if maxTasks > math.MaxInt32 {
+		return app.SettleConfig{}, fmt.Errorf("invalid pdp.aggregation.settle.max_tasks: %d", int64(maxTasks))
+	}
+	return app.SettleConfig{MaxTasks: maxTasks}, nil
 }
 
 type CommpConfig struct {
@@ -452,6 +473,10 @@ func (j JobQueueConfig) ToAppConfig() (app.JobQueueConfig, error) {
 }
 
 func (c AggregationConfig) ToAppConfig() (app.AggregationConfig, error) {
+	settleCfg, err := c.Settle.ToAppConfig()
+	if err != nil {
+		return app.AggregationConfig{}, err
+	}
 	delay := commp.DefaultDelay
 	if c.CommP.Delay != nil {
 		delay = *c.CommP.Delay
@@ -475,6 +500,7 @@ func (c AggregationConfig) ToAppConfig() (app.AggregationConfig, error) {
 		return app.AggregationConfig{}, err
 	}
 	return app.AggregationConfig{
+		Settle: settleCfg,
 		CommP: app.CommpConfig{
 			Delay:               delay,
 			MaxTasks:            c.CommP.MaxTasks,

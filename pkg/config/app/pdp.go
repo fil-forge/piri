@@ -115,9 +115,16 @@ type SigningServiceConfig struct {
 
 // AggregationConfig configures the PDP aggregation system.
 type AggregationConfig struct {
+	Settle     SettleConfig
 	CommP      CommpConfig
 	Aggregator AggregatorConfig
 	Manager    AggregateManagerConfig
+}
+
+type SettleConfig struct {
+	// MaxTasks is how many PDPSettle tasks run at once. Each moves one staged
+	// blob to the key of its digest.
+	MaxTasks uint
 }
 
 type CommpConfig struct {
@@ -172,6 +179,10 @@ func DefaultJobQueueConfig() JobQueueConfig {
 	}
 }
 
+// DefaultSettleMaxTasks is how many PDPSettle tasks run at once when the config
+// does not say.
+const DefaultSettleMaxTasks uint = 64
+
 // DefaultAddRootsMaxTasks is how many PDPAddRoots tasks run at once when the
 // config does not say.
 const DefaultAddRootsMaxTasks uint = 3
@@ -193,7 +204,8 @@ func DefaultAggregateManagerConfig() AggregateManagerConfig {
 // DefaultAggregationConfig returns an AggregationConfig with sensible defaults.
 func DefaultAggregationConfig() AggregationConfig {
 	return AggregationConfig{
-		CommP: CommpConfig{Delay: commp.DefaultDelay, InlineRecordTimeout: commp.InlineRecordTimeout, JobQueue: DefaultJobQueueConfig()},
+		Settle: SettleConfig{MaxTasks: DefaultSettleMaxTasks},
+		CommP:  CommpConfig{Delay: commp.DefaultDelay, InlineRecordTimeout: commp.InlineRecordTimeout, JobQueue: DefaultJobQueueConfig()},
 		Aggregator: AggregatorConfig{
 			MinAggregateSize: aggregator.DefaultMinAggregateSize,
 			JobQueue:         DefaultJobQueueConfig(),

@@ -67,6 +67,9 @@ payment_token = "0x6789012345678901234567890123456789012345"
 [pdp.piece]
 max_padded_size = 2048
 
+[pdp.aggregation.settle]
+max_tasks = 7
+
 [pdp.aggregation.commp]
 delay = "37m"
 max_tasks = 5

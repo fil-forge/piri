@@ -77,6 +77,7 @@ Piri emits OpenTelemetry metrics and traces for detailed observability.
 | `job_duration` | How long jobs take |
 | `ipni_pending_adverts` | IPNI advertisements queued and not yet published |
 | `ipni_pending_adverts_oldest_seconds` | Age of the oldest queued advertisement |
+| `piri_pdp_settle_running_tasks` | Settle tasks running now, each moving a staged blob to its permanent key; at `piri_pdp_settle_max_tasks`, every settle slot is busy |
 | `piri_pdp_commp_held_blobs` | Accepted blobs waiting out the CommP delay |
 | `piri_pdp_commp_due_blobs` | Blobs past the delay that no CommP task has picked up (near zero outside upload bursts) |
 | `piri_pdp_commp_due_blobs_oldest_seconds` | How long the oldest of those has waited |

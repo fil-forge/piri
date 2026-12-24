@@ -3,6 +3,7 @@ package pipeline
 import (
 	"context"
 	"fmt"
+	"sync/atomic"
 	"time"
 
 	"github.com/filecoin-project/curio/harmony/harmonydb"
@@ -11,17 +12,12 @@ import (
 	"github.com/filecoin-project/curio/harmony/taskhelp"
 	"github.com/multiformats/go-multihash"
 
+	"github.com/fil-forge/piri/pkg/config/app"
 	"github.com/fil-forge/piri/pkg/pdp/promise"
 	"github.com/fil-forge/piri/pkg/store/blobstore"
 )
 
 const SettleTaskName = "PDPSettle"
-
-// settleConcurrency bounds the settle tasks one node runs at once. A settle is
-// a rename (flatfs) or a copy inside the object store (MinIO), so it costs
-// little of the node's own CPU or memory, and more of them run at once than
-// commP tasks do.
-const settleConcurrency = 64
 
 // Settler moves a staged blob to the key of its digest.
 type Settler interface {
@@ -38,16 +34,22 @@ var _ Settler = (*blobstore.StagingStore)(nil)
 // row cancelled by the removal sweep before the task runs makes it a noop; a
 // removal while it runs waits for the move in the staging store, then removes
 // the blob from wherever the move left it.
+//
+// At most maxTasks run at once on a node. A settle is a rename (flatfs) or a
+// copy inside the object store (MinIO), so it costs little of the node's own
+// CPU or memory, and more of them run at once than commP tasks do.
 type SettleTask struct {
-	db      *harmonydb.DB
-	settler Settler
-	commp   *CommPTask
+	db       *harmonydb.DB
+	settler  Settler
+	commp    *CommPTask
+	maxTasks int
+	running  atomic.Int64
 
 	add promise.Promise[harmonytask.AddTaskFunc]
 }
 
-func NewSettleTask(db *harmonydb.DB, settler Settler, commp *CommPTask) *SettleTask {
-	return &SettleTask{db: db, settler: settler, commp: commp}
+func NewSettleTask(db *harmonydb.DB, settler Settler, commp *CommPTask, cfg app.SettleConfig) *SettleTask {
+	return &SettleTask{db: db, settler: settler, commp: commp, maxTasks: int(cfg.MaxTasks)}
 }
 
 // spawn creates a PDPSettle task claiming the blob's pipeline row. Best-effort
@@ -63,6 +65,9 @@ func (t *SettleTask) spawn(ctx context.Context, blob multihash.Multihash) {
 }
 
 func (t *SettleTask) Do(ctx context.Context, taskID harmonytask.TaskID, stillOwned func() bool) (done bool, err error) {
+	t.running.Add(1)
+	defer t.running.Add(-1)
+
 	var rows []struct {
 		Blob []byte `db:"digest"`
 	}
@@ -106,7 +111,7 @@ func (t *SettleTask) CanAccept(ids []harmonytask.TaskID, engine *harmonytask.Tas
 
 func (t *SettleTask) TypeDetails() harmonytask.TaskTypeDetails {
 	return harmonytask.TaskTypeDetails{
-		Max:  taskhelp.Max(settleConcurrency),
+		Max:  taskhelp.Max(t.maxTasks),
 		Name: SettleTaskName,
 		Cost: resources.Resources{
 			Cpu: 0,

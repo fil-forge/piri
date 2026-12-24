@@ -25,6 +25,13 @@ func TestTaskNamesFitTheEngine(t *testing.T) {
 	}
 }
 
+// The engine stops claiming PDPSettle tasks at the configured count.
+func TestSettleTask_MaxFollowsTheConfig(t *testing.T) {
+	task := NewSettleTask(nil, nil, nil, app.SettleConfig{MaxTasks: 2})
+
+	require.Equal(t, 2, task.TypeDetails().Max.Headroom())
+}
+
 // The engine stops claiming PDPAddRoots tasks at the configured count.
 func TestAddRootsTask_MaxFollowsTheConfig(t *testing.T) {
 	task := NewAddRootsTask(nil, nil, nil, nil, nil, app.AggregateManagerConfig{MaxTasks: 2})

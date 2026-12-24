@@ -77,6 +77,7 @@ nav:
           - removal: configuration/pdp/removal.md
           - aggregation:
               - configuration/pdp/aggregation/index.md
+              - settle: configuration/pdp/aggregation/settle.md
               - commp: configuration/pdp/aggregation/commp.md
               - aggregator: configuration/pdp/aggregation/aggregator.md
               - manager: configuration/pdp/aggregation/manager.md
