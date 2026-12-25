@@ -160,8 +160,9 @@ func (t *CommPTask) Do(ctx context.Context, taskID harmonytask.TaskID, stillOwne
 		}
 	}
 
-	// Handoff: spawn the aggregation task for this piece. Dedup on
-	// agg_task_id; if the row vanished (cancelled) this is a rollback-noop.
+	// Handoff: give the piece to an aggregation task, a waiting one if there
+	// is one. Dedup on agg_task_id; if the row vanished (cancelled) this does
+	// nothing.
 	t.agg.spawn(ctx, blob)
 	outcome = outcomeDone
 	return true, nil

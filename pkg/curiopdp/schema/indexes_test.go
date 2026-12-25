@@ -52,8 +52,8 @@ func TestHotLookupsHaveAnIndex(t *testing.T) {
 func TestPipelineClaimsSkipBlobsInOtherStates(t *testing.T) {
 	db := testutil.NewHarmonyDB(t)
 	_, err := db.Exec(t.Context(), `
-		INSERT INTO pdp_blob_pipeline (digest, commp_task_id)
-		SELECT decode(md5(i::text), 'hex'), i FROM generate_series(1, 5000) i
+		INSERT INTO pdp_blob_pipeline (digest, commp_task_id, created_at)
+		SELECT decode(md5(i::text), 'hex'), i, now() - interval '2 hours' FROM generate_series(1, 5000) i
 	`)
 	require.NoError(t, err)
 	_, err = db.Exec(t.Context(), `ANALYZE pdp_blob_pipeline`)

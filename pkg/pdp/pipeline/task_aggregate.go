@@ -24,7 +24,7 @@ const AggregateTaskName = "PDPAggregate"
 // EVERY unaggregated row — the buffer is derived from pdp_blob_pipeline
 // rather than persisted, and Max=1 serializes folds so two tasks never
 // aggregate the same rows. So the commp task's handoff spawns a task for a
-// piece only when none is waiting to run; otherwise the piece joins the
+// piece only when it finds none waiting to run; otherwise the piece joins the
 // waiting task (both recorded in agg_task_id). Rows below the aggregation
 // threshold stay buffered (aggregate_root NULL) until later pieces push
 // them over.
@@ -68,14 +68,19 @@ func (t *AggregateTask) spawn(ctx context.Context, blob multihash.Multihash) {
 }
 
 // join records a waiting task as the one that folds the blob's piece, and
-// reports whether there was one. A task with no owner has yet to run, or to
-// run again, so it reads the rows after this statement and finds this one,
-// even if it is claimed meanwhile. A task with an owner may have read them
-// already.
+// reports whether there was one. A task with no owner has yet to run, so it
+// reads the rows after this statement and finds this one, even if it is
+// claimed meanwhile. A task with an owner may have read them already, and one
+// that has failed would hold the piece back until its retry. The order lets
+// the lookup use an index however many tasks are queued.
 func (t *AggregateTask) join(ctx context.Context, blob multihash.Multihash) (bool, error) {
 	n, err := t.db.Exec(ctx, `
 		UPDATE pdp_blob_pipeline p SET agg_task_id = w.id
-		FROM (SELECT id FROM harmony_task WHERE name = $1 AND owner_id IS NULL LIMIT 1) w
+		FROM (
+			SELECT id FROM harmony_task
+			WHERE name = $1 AND owner_id IS NULL AND retries = 0
+			ORDER BY update_time LIMIT 1
+		) w
 		WHERE p.digest = $2 AND p.agg_task_id IS NULL AND p.aggregate_root IS NULL
 	`, AggregateTaskName, []byte(blob))
 	return n > 0, err

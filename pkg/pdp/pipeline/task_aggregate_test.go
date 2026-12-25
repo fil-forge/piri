@@ -50,32 +50,41 @@ func (p testPipeline) aggTask(t *testing.T, blob multihash.Multihash) *int64 {
 
 // TestAggregateSpawn: a piece joins an aggregate task that is waiting to run,
 // which will fold it with the rest. A task that has started may have read the
-// rows already, so it gets a new one, as it does when only other tasks wait.
+// rows already, and one that failed waits before it runs again, so the piece
+// gets a new one, as it does when only other kinds of task wait.
 func TestAggregateSpawn(t *testing.T) {
 	// fakeAdder numbers the tasks it adds from 1.
 	const waiting, added = int64(500), int64(1)
 	for name, tc := range map[string]struct {
-		queue func(p testPipeline)
+		queue func(t *testing.T, p testPipeline)
 		want  int64
 	}{
-		"no task": {queue: func(testPipeline) {}, want: added},
+		"no task": {queue: func(*testing.T, testPipeline) {}, want: added},
 		"task waiting": {
-			queue: func(p testPipeline) { p.queueTask(t, 500, AggregateTaskName, false) },
+			queue: func(t *testing.T, p testPipeline) { p.queueTask(t, 500, AggregateTaskName, false) },
 			want:  waiting,
 		},
 		"task started": {
-			queue: func(p testPipeline) { p.queueTask(t, 500, AggregateTaskName, true) },
+			queue: func(t *testing.T, p testPipeline) { p.queueTask(t, 500, AggregateTaskName, true) },
 			want:  added,
 		},
+		"task waiting to retry": {
+			queue: func(t *testing.T, p testPipeline) {
+				p.queueTask(t, 500, AggregateTaskName, false)
+				_, err := p.db.Exec(t.Context(), `UPDATE harmony_task SET retries = 1 WHERE id = 500`)
+				require.NoError(t, err)
+			},
+			want: added,
+		},
 		"one started and one waiting": {
-			queue: func(p testPipeline) {
+			queue: func(t *testing.T, p testPipeline) {
 				p.queueTask(t, 499, AggregateTaskName, true)
 				p.queueTask(t, 500, AggregateTaskName, false)
 			},
 			want: waiting,
 		},
 		"another kind of task waiting": {
-			queue: func(p testPipeline) { p.queueTask(t, 500, CommPTaskName, false) },
+			queue: func(t *testing.T, p testPipeline) { p.queueTask(t, 500, CommPTaskName, false) },
 			want:  added,
 		},
 	} {
@@ -83,7 +92,7 @@ func TestAggregateSpawn(t *testing.T) {
 			p := newTestPipeline(t)
 			agg := NewAggregateTask(p.db, nil, aggregator.Policy{})
 			agg.Adder(fakeAdder(t, p.db))
-			tc.queue(p)
+			tc.queue(t, p)
 			blob := p.hashed(t, "blob")
 
 			agg.spawn(t.Context(), blob)
