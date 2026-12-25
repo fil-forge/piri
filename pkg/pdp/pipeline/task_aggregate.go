@@ -20,11 +20,12 @@ import (
 
 const AggregateTaskName = "PDPAggregate"
 
-// AggregateTask folds commP'd pipeline rows into aggregates. One task is
-// spawned per piece (by the commp task's handoff, deduped on agg_task_id),
-// but each run folds EVERY unaggregated row — the buffer is derived from
-// pdp_blob_pipeline rather than persisted, and Max=1 serializes folds so
-// two tasks never aggregate the same rows. Rows below the aggregation
+// AggregateTask folds commP'd pipeline rows into aggregates. Each run folds
+// EVERY unaggregated row — the buffer is derived from pdp_blob_pipeline
+// rather than persisted, and Max=1 serializes folds so two tasks never
+// aggregate the same rows. So the commp task's handoff spawns a task for a
+// piece only when none is waiting to run; otherwise the piece joins the
+// waiting task (both recorded in agg_task_id). Rows below the aggregation
 // threshold stay buffered (aggregate_root NULL) until later pieces push
 // them over.
 //
@@ -46,9 +47,17 @@ func NewAggregateTask(db *harmonydb.DB, submitter RootSubmitter, policy aggregat
 	return &AggregateTask{db: db, submitter: submitter, policy: policy}
 }
 
-// spawn creates a PDPAggregate task for the blob's piece, deduped on
-// agg_task_id. Best-effort; IAmBored recovers lost spawns.
+// spawn hands the blob's piece to a PDPAggregate task, deduped on agg_task_id:
+// one that is waiting to run if there is one, else a new one. The caller has
+// committed the row's commp. Best-effort; IAmBored recovers lost spawns.
 func (t *AggregateTask) spawn(ctx context.Context, blob multihash.Multihash) {
+	joined, err := t.join(ctx, blob)
+	if err != nil {
+		log.Warnw("joining a waiting aggregate task; spawning one", "blob", blob.String(), "error", err)
+	}
+	if joined {
+		return
+	}
 	t.add.Val(ctx)(func(id harmonytask.TaskID, tx *harmonydb.Tx) (bool, error) {
 		n, err := tx.Exec(`
 			UPDATE pdp_blob_pipeline SET agg_task_id = $1
@@ -56,6 +65,20 @@ func (t *AggregateTask) spawn(ctx context.Context, blob multihash.Multihash) {
 		`, id, []byte(blob))
 		return n > 0, err
 	})
+}
+
+// join records a waiting task as the one that folds the blob's piece, and
+// reports whether there was one. A task with no owner has yet to run, or to
+// run again, so it reads the rows after this statement and finds this one,
+// even if it is claimed meanwhile. A task with an owner may have read them
+// already.
+func (t *AggregateTask) join(ctx context.Context, blob multihash.Multihash) (bool, error) {
+	n, err := t.db.Exec(ctx, `
+		UPDATE pdp_blob_pipeline p SET agg_task_id = w.id
+		FROM (SELECT id FROM harmony_task WHERE name = $1 AND owner_id IS NULL LIMIT 1) w
+		WHERE p.digest = $2 AND p.agg_task_id IS NULL AND p.aggregate_root IS NULL
+	`, AggregateTaskName, []byte(blob))
+	return n > 0, err
 }
 
 func (t *AggregateTask) Do(ctx context.Context, taskID harmonytask.TaskID, stillOwned func() bool) (done bool, err error) {
